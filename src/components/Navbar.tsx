@@ -12,7 +12,7 @@ import { signOut } from 'next-auth/react'
 import { motion, AnimatePresence } from 'motion/react'
 import { useSelector } from 'react-redux'
 import { RootState } from '@/redux/store'
-import CartSidebar from '@/app/user/cartsidebar/page'
+import CartSidebar from '@/components/CartSidebar'
 import Logo from '@/components/BrandLogo'
 
 /* ─────────────────────────── types & constants ─────────────────────────── */

@@ -14,7 +14,7 @@ import {
   FaMobileAlt, FaLock, FaTag, FaSpinner,
 } from 'react-icons/fa'
 import { SiRazorpay, SiPaytm, SiPhonepe, SiGooglepay } from 'react-icons/si'
-import OrderSuccess from '../order-success/page'
+import OrderSuccess from '@/components/OrderSuccess'
 import { clearCart } from '@/redux/cartSlice'
 
 

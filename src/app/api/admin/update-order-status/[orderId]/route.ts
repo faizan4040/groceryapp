@@ -9,7 +9,7 @@ import { isAdmin } from "@/lib/requireAdmin";
 
 export async function POST(
   req: NextRequest,
-  { params }: { params: { orderId: string } }
+  { params }: { params: Promise<{ orderId: string }> }
 ) {
   try {
     if (!(await isAdmin())) {
@@ -17,7 +17,7 @@ export async function POST(
     }
     await connectDB();
 
-    const { orderId } = params;
+    const { orderId } = await params;
     const { status } = await req.json();
 
     const order = await Order.findById(orderId);

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { Toaster } from "react-hot-toast";
 import "./globals.css";
 import { Provider } from "@/Provider";
-import { Geist, Bricolage_Grotesque, Caveat_Brush, DM_Serif_Display } from "next/font/google";
+import localFont from "next/font/local";
 import { cn } from "@/lib/utils";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import StoreProvider from "@/redux/StoreProvider";
@@ -10,10 +10,18 @@ import { LoaderProvider } from "@/context/LoaderContext";
 import InitUser from "@/InitUser";
 
 
-const geist = Geist({ subsets: ["latin"], variable: "--font-sans" });
-const display = Bricolage_Grotesque({ subsets: ["latin"], weight: ["600", "700", "800"], variable: "--font-display-src" });
-const hand = Caveat_Brush({ subsets: ["latin"], weight: "400", variable: "--font-hand-src" });
-const serif = DM_Serif_Display({ subsets: ["latin"], weight: "400", style: ["normal", "italic"], variable: "--font-serif-src" });
+// Fonts are self-hosted (src/app/fonts) so the build never depends on downloading from Google Fonts.
+const geist = localFont({ src: "./fonts/geist.woff2", weight: "100 900", variable: "--font-sans", display: "swap" });
+const display = localFont({ src: "./fonts/bricolage.woff2", weight: "600 800", variable: "--font-display-src", display: "swap" });
+const hand = localFont({ src: "./fonts/caveat-brush.woff2", weight: "400", variable: "--font-hand-src", display: "swap" });
+const serif = localFont({
+  src: [
+    { path: "./fonts/dm-serif-display.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/dm-serif-display-italic.woff2", weight: "400", style: "italic" },
+  ],
+  variable: "--font-serif-src",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: "FreshCart | 30 Minutes Grocery Delivery",

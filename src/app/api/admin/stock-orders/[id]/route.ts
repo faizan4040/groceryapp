@@ -6,7 +6,7 @@ import Grocery from "@/models/grocery.models"
 /* ── PATCH: update stock and/or price ── */
 export async function PATCH(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     await connectDB()
@@ -28,7 +28,7 @@ export async function PATCH(
     }
 
     const item = await Grocery.findByIdAndUpdate(
-      params.id,
+      (await params).id,
       { $set: update },
       { new: true, runValidators: true }
     )
@@ -49,7 +49,7 @@ export async function PATCH(
 /* ── DELETE ── */
 export async function DELETE(
   _req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     await connectDB()
@@ -59,7 +59,7 @@ export async function DELETE(
       return NextResponse.json({ message: "You are not admin" }, { status: 403 })
     }
 
-    const item = await Grocery.findByIdAndDelete(params.id)
+    const item = await Grocery.findByIdAndDelete((await params).id)
     if (!item) return NextResponse.json({ error: "Item not found" }, { status: 404 })
 
     return NextResponse.json({ success: true, deleted: item._id })
