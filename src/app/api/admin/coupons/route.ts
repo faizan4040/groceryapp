@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
+import { isAdmin } from "@/lib/requireAdmin";
 import connectDB from "@/lib/db";
 import couponsModel from "@/models/coupons.model";
 
 // GET: Fetch all coupons
 export async function GET() {
+  if (!(await isAdmin())) return NextResponse.json({ message: 'Unauthorized' }, { status: 403 })
   try {
     await connectDB();
     const coupons = await couponsModel.find({}).sort({ createdAt: -1 });
@@ -15,6 +17,7 @@ export async function GET() {
 
 // POST: Create a new coupon
 export async function POST(req: Request) {
+  if (!(await isAdmin())) return NextResponse.json({ message: 'Unauthorized' }, { status: 403 })
   try {
     await connectDB();
     const body = await req.json();

@@ -11,6 +11,7 @@ export interface IVariant {
   discount?: number;      // %
   stock?: number;
   image?: string;         // optional photo for this pack size
+  video?: string;         // optional short video for this pack size
 }
 
 interface IGroceryDoc {
@@ -91,6 +92,7 @@ const grocerySchema = new mongoose.Schema<IGroceryDoc>(
           discount: { type: Number, min: 0, max: 100, default: 0 },
           stock: { type: Number, min: 0, default: 0 },
           image: { type: String },
+          video: { type: String },
         },
       ],
       default: undefined,

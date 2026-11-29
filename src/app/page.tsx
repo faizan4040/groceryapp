@@ -7,7 +7,6 @@ import { redirect } from 'next/navigation'
 import EditRolemobile from '@/components/EditRolemobile'
 import Navbar from '@/components/Navbar'
 import UserDashboard from '@/components/UserDashboard'
-import AdminDashboard from '@/components/AdminDashboard'
 import GeoUpdater from '@/components/GeoUpdater';
 import DeliveryBoy from '@/components/DeliveryBoy';
 
@@ -40,6 +39,11 @@ const Home = async () => {
     return <EditRolemobile />
   }
 
+  // admins work in the admin panel
+  if (user.role === "admin") {
+    redirect("/admin/dashboard")
+  }
+
   const plainUser = JSON.parse(JSON.stringify(user))
 
   return (
@@ -48,8 +52,6 @@ const Home = async () => {
        <GeoUpdater userId={plainUser._id}/>
       {user.role === "user" ? (
         <UserDashboard />
-      ) : user.role === "admin" ? (
-        <AdminDashboard children={undefined} />
       ) : user.role === "delivery" || user.role === "deliveryBoy" ? (
           <DeliveryBoy /> 
         ) : null}

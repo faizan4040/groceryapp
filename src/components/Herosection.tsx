@@ -1,244 +1,291 @@
-"use client";
+'use client'
 
-import React, { useEffect, useRef, useState } from "react";
-import Link from "next/link";
-import { motion, AnimatePresence } from "motion/react";
-import { useSelector } from "react-redux";
-import { ArrowRight, Play, Star, X } from "lucide-react";
-import { RootState } from "@/redux/store";
-import { getSocket } from "@/lib/socket";
-import { SPICE_CATEGORIES, SpiceArt } from "@/components/SpiceArt";
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
+import gsap from 'gsap'
+import { useGSAP } from '@gsap/react'
+import { useSelector } from 'react-redux'
+import { RootState } from '@/redux/store'
+import { getSocket } from '@/lib/socket'
+import Ninja from './Ninja'
+import { DEFAULT_BANNER, slideBackground, type HeroBanner } from '@/lib/heroSlides'
 
-/* ── Swap these for your own media ──────────────────────────────────────
-   BG_VIDEO    plays silently behind the hero (keep it short, ~5–10 MB).
-   STORY_VIDEO opens with sound when someone clicks "Watch our story".   */
-const BG_VIDEO = "/videos/grocery.mp4";
-const STORY_VIDEO = "/videos/grocery.mp4";
+gsap.registerPlugin(useGSAP)
 
-const AVATAR_COLORS = ["#C3301C", "#E3A11B", "#6F4425", "#4E8A3A"];
+export type HeroProduct = { _id: string; name: string; image: string }
 
-export type Reviewer = { name: string; image?: string };
 
-/** A reviewer's profile photo; falls back to their initial if there is no photo or it fails to load. */
-function ReviewerAvatar({ r, i, total }: { r: Reviewer; i: number; total: number }) {
-  const [broken, setBroken] = useState(false);
-  const showImg = r.image && !broken;
-  return (
-    <span
-      title={r.name}
-      className="relative w-10 h-10 md:w-11 md:h-11 rounded-full ring-2 ring-neutral-950 overflow-hidden flex items-center justify-center text-sm font-bold text-white"
-      style={{ background: AVATAR_COLORS[i % AVATAR_COLORS.length], zIndex: total - i }}
-    >
-      {showImg ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={r.image} alt={r.name} referrerPolicy="no-referrer" onError={() => setBroken(true)} className="w-full h-full object-cover" />
-      ) : (
-        r.name.trim().charAt(0).toUpperCase()
-      )}
-    </span>
-  );
+
+type HeroProps = {
+  products?: HeroProduct[]
+  /** slides + timing; defaults to the built-in banner */
+  banner?: HeroBanner
+  /** controlled slide index (admin preview) */
+  activeIndex?: number
+  onIndexChange?: (i: number) => void
+  autoplay?: boolean
+  /** preview mode: links don't navigate, no live-tracking socket */
+  preview?: boolean
 }
 
-const fade = (delay: number) => ({
-  initial: { opacity: 0, y: 24 },
-  animate: { opacity: 1, y: 0 },
-  transition: { duration: 0.7, delay, ease: [0.22, 1, 0.36, 1] as const },
-});
+export default function HomeHero({ products = [], banner = DEFAULT_BANNER, activeIndex, onIndexChange, autoplay = true, preview = false }: HeroProps) {
+  const SLIDES = banner.slides
+  const N = SLIDES.length
+  const DURATION = banner.duration
+  const scope = useRef<HTMLElement>(null)
+  const prevRef = useRef(-1)
+  const timer = useRef<gsap.core.Tween | null>(null)
+  const [internal, setInternal] = useState(0)
+  const index = Math.min(Math.max(activeIndex ?? internal, 0), N - 1)
+  const indexRef = useRef(index)
+  const { userData } = useSelector((s: RootState) => s.user)
 
-/** Rounds a real customer count down to a friendly figure, e.g. 1,284 → "1,200+". */
-function formatCount(n: number) {
-  const step = n >= 10000 ? 1000 : n >= 1000 ? 100 : 10;
-  return `${(Math.floor(n / step) * step).toLocaleString("en-IN")}+`;
-}
+  useEffect(() => { indexRef.current = index }, [index])
 
-const Herosection = ({
-  customerCount = 0,
-  reviewers = [],
-  rating = null,
-}: {
-  customerCount?: number;
-  reviewers?: Reviewer[];
-  rating?: { avg: number; count: number } | null;
-}) => {
-  const { userData } = useSelector((state: RootState) => state.user);
-  const [storyOpen, setStoryOpen] = useState(false);
-  const stripRef = useRef<HTMLDivElement>(null);
-
+  // keep the live-tracking socket identity that the old hero set up
   useEffect(() => {
-    if (!userData?._id) return;
-    const socket = getSocket();
-    socket.emit("identity", userData._id);
-    return () => { socket.off("connect"); };
-  }, [userData]);
+    if (preview || !userData?._id) return
+    const socket = getSocket()
+    socket.emit('identity', userData._id)
+  }, [userData, preview])
 
-  useEffect(() => {
-    if (!storyOpen) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setStoryOpen(false);
-    document.addEventListener("keydown", onKey);
-    document.body.style.overflow = "hidden";
-    return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = ""; };
-  }, [storyOpen]);
+  const go = useCallback((i: number) => {
+    const n = ((i % N) + N) % N
+    if (onIndexChange) onIndexChange(n)
+    else setInternal(n)
+  }, [N, onIndexChange])
+  const next = useCallback(() => go(indexRef.current + 1), [go])
+  const prev = useCallback(() => go(indexRef.current - 1), [go])
 
-  const scrollStrip = () => {
-    const el = stripRef.current;
-    if (!el) return;
-    const atEnd = el.scrollLeft + el.clientWidth >= el.scrollWidth - 4;
-    el.scrollTo({ left: atEnd ? 0 : el.scrollLeft + el.clientWidth * 0.7, behavior: "smooth" });
-  };
+  /* slide change: transition + entry animation + autoplay progress */
+  useGSAP(
+    () => {
+      const root = scope.current!
+      const q = gsap.utils.selector(root)
+      const slides = q('[data-slide]') as HTMLElement[]
+      const cur = slides[index]
+      const old = prevRef.current >= 0 && prevRef.current !== index ? slides[prevRef.current] ?? null : null
+      const first = prevRef.current < 0
+      prevRef.current = index
+
+      gsap.set(slides, { autoAlpha: 0, zIndex: 0 })
+      if (old) gsap.set(old, { autoAlpha: 1, zIndex: 1 })
+      gsap.set(cur, { autoAlpha: 1, zIndex: 2 })
+
+      const mm = gsap.matchMedia()
+      mm.add('(prefers-reduced-motion: no-preference)', () => {
+        const c = gsap.utils.selector(cur)
+        const tl = gsap.timeline({ defaults: { ease: 'power4.out' } })
+
+        if (!first) {
+          tl.fromTo(cur, { clipPath: 'circle(0% at 78% 55%)' }, { clipPath: 'circle(150% at 78% 55%)', duration: 1.1, ease: 'power3.inOut', clearProps: 'clipPath' }, 0)
+          if (old) tl.to(old, { autoAlpha: 0, duration: 0.3, delay: 0.9 }, 0)
+        }
+        const t0 = first ? 0 : 0.35
+        tl.from(c('[data-watermark]'), { xPercent: 12, autoAlpha: 0, duration: 1.4 }, t0)
+          .from(c('[data-blob]'), { scale: 0.2, autoAlpha: 0, duration: 1.1, ease: 'back.out(1.5)' }, t0)
+          .from(c('[data-hero-img]'), { scale: 0.4, rotate: -35, autoAlpha: 0, y: 80, duration: 1.1, ease: 'back.out(1.6)' }, t0 + 0.1)
+          .from(c('[data-float]'), { scale: 0, rotate: () => gsap.utils.random(-120, 120), autoAlpha: 0, duration: 0.9, stagger: 0.1, ease: 'back.out(1.8)' }, t0 + 0.25)
+          .from(c('[data-tag]'), { y: 20, autoAlpha: 0, duration: 0.6 }, t0)
+          .from(c('[data-line]'), { yPercent: 115, duration: 0.9, stagger: 0.09 }, t0 + 0.1)
+          .from(c('[data-fade]'), { y: 24, autoAlpha: 0, duration: 0.7, stagger: 0.08 }, t0 + 0.45)
+
+        // gentle idle float on product art
+        gsap.to(c('[data-hero-img]'), { y: -14, rotate: 2, duration: 2.6, yoyo: true, repeat: -1, ease: 'sine.inOut', delay: 1.4 })
+        return () => { tl.kill() }
+      })
+      mm.add('(prefers-reduced-motion: reduce)', () => { gsap.set(cur, { autoAlpha: 1 }) })
+
+      // autoplay progress on the active dot
+      const bars = q('[data-progress]')
+      gsap.set(bars, { scaleX: 0 })
+      timer.current?.kill()
+      timer.current = autoplay && N > 1
+        ? gsap.fromTo(bars[index], { scaleX: 0 }, { scaleX: 1, duration: DURATION, ease: 'none', onComplete: next })
+        : null
+      if (!timer.current && bars[index]) gsap.set(bars[index], { scaleX: 1 })
+
+      return () => { timer.current?.kill(); mm.revert() }
+    },
+    { scope, dependencies: [index, N, autoplay, DURATION] },
+  )
+
+  /* mouse parallax + pause on hover (bound once) */
+  useGSAP(
+    () => {
+      const root = scope.current!
+      const onMove = (e: PointerEvent) => {
+        const r = root.getBoundingClientRect()
+        const nx = (e.clientX - r.left) / r.width - 0.5
+        const ny = (e.clientY - r.top) / r.height - 0.5
+        root.querySelectorAll<HTMLElement>('[data-depth]').forEach((el) => {
+          const d = Number(el.dataset.depth)
+          gsap.to(el, { x: nx * 46 * d, y: ny * 32 * d, duration: 0.9, ease: 'power3.out', overwrite: 'auto' })
+        })
+      }
+      const pause = () => timer.current?.pause()
+      const play = () => timer.current?.play()
+      root.addEventListener('pointermove', onMove)
+      root.addEventListener('pointerenter', pause)
+      root.addEventListener('pointerleave', play)
+      return () => {
+        root.removeEventListener('pointermove', onMove)
+        root.removeEventListener('pointerenter', pause)
+        root.removeEventListener('pointerleave', play)
+      }
+    },
+    { scope },
+  )
+
+  /* ninja idle bounce */
+  useGSAP(
+    () => {
+      gsap.fromTo('[data-ninja]', { y: 40, autoAlpha: 0 }, { y: 0, autoAlpha: 1, duration: 0.9, delay: 1, ease: 'back.out(1.8)' })
+      gsap.to('[data-ninja]', { y: -8, duration: 1.4, yoyo: true, repeat: -1, ease: 'sine.inOut', delay: 2 })
+    },
+    { scope },
+  )
 
   return (
-    <>
-      <section className="relative isolate min-h-[100svh] bg-neutral-950 text-white overflow-hidden flex flex-col">
-        {/* background video */}
-        <video
-          autoPlay loop muted playsInline preload="metadata"
-          className="absolute inset-0 -z-20 w-full h-full object-cover"
-          aria-hidden
-        >
-          <source src={BG_VIDEO} type="video/mp4" />
-        </video>
-        {/* darkening for legibility: strong on the left, open on the right */}
-        <div className="absolute inset-0 -z-10 bg-gradient-to-r from-black via-black/75 to-black/10" />
-        <div className="absolute inset-x-0 top-0 h-40 -z-10 bg-gradient-to-b from-black/80 to-transparent" />
-        <div className="absolute inset-x-0 bottom-0 h-56 -z-10 bg-gradient-to-t from-black/90 to-transparent" />
+    <section ref={scope} onClickCapture={preview ? (e) => { if ((e.target as HTMLElement).closest('a')) e.preventDefault() } : undefined} aria-roledescription="carousel" aria-label="LazzatBits featured spices" className="relative bg-[#F6F4F0] px-3 pt-3 pb-4 sm:px-6 sm:pt-5 sm:pb-6 lg:px-10">
+      {/* rounded premium frame — every corner curved */}
+      <div className="relative isolate overflow-hidden rounded-[28px] sm:rounded-[44px] h-[620px] sm:h-[min(80svh,680px)] sm:min-h-[560px] shadow-[0_30px_60px_-25px_rgba(0,0,0,0.45)] ring-1 ring-black/5">
+        {SLIDES.map((s, i) => (
+          <article
+            key={s.id}
+            data-slide
+            aria-hidden={i !== index}
+            aria-label={`${i + 1} of ${N}`}
+            className="absolute inset-0 invisible"
+            style={{ background: slideBackground(s.bg), color: s.ink }}
+          >
+            {/* soft light + grain */}
+            <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_75%_40%,rgba(255,255,255,0.28),transparent_60%)]" />
+            <div className="pointer-events-none absolute inset-0 opacity-[0.07] mix-blend-overlay [background-image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%22120%22 height=%22120%22><filter id=%22n%22><feTurbulence baseFrequency=%220.9%22/></filter><rect width=%22120%22 height=%22120%22 filter=%22url(%23n)%22/></svg>')]" />
 
-        {/* copy */}
-        <div className="flex-1 flex items-center w-[95%] max-w-[1600px] mx-auto px-2 pt-24 md:pt-28 pb-24 md:pb-32">
-          <div className="max-w-xl">
-            <motion.p {...fade(0.1)} className="text-[11px] md:text-xs font-semibold uppercase tracking-[0.32em] text-[#E8A48C]">
-              Premium <span className="mx-1.5 opacity-60">•</span> Authentic <span className="mx-1.5 opacity-60">•</span> Pure
-            </motion.p>
+            {/* giant watermark word */}
+            <div
+              data-watermark
+              className="pointer-events-none select-none absolute -right-6 top-1/2 -translate-y-1/2 font-heading font-black uppercase leading-none text-[34vw] sm:text-[22vw] whitespace-nowrap opacity-[0.09]"
+              style={{ color: s.ink === '#111' ? '#000' : '#000' }}
+            >
+              {s.watermark}
+            </div>
 
-            <motion.h1 {...fade(0.2)} className="font-serif text-[44px] leading-[1.05] sm:text-6xl xl:text-[76px] mt-4 md:mt-5">
-              Explore the <br />
-              World of <em className="text-red-500 italic">Masala</em>
-            </motion.h1>
-
-            <motion.p {...fade(0.32)} className="mt-5 md:mt-6 text-[15px] md:text-lg leading-relaxed text-white/80 max-w-md">
-              Handpicked whole spices, ground fresh in small batches — bringing authentic flavour, rich aroma and
-              pure goodness to your kitchen.
-            </motion.p>
-
-            <motion.div {...fade(0.44)} className="flex flex-wrap items-center gap-x-6 gap-y-4 mt-8">
-              <Link
-                href="/#shop"
-                className="group inline-flex items-center gap-2.5 pl-7 pr-6 py-3.5 rounded-full bg-red-600 hover:bg-red-700 text-white font-semibold shadow-lg shadow-red-900/40 transition"
-              >
-                Shop Collection
-                <ArrowRight size={18} className="group-hover:translate-x-1 transition-transform" />
-              </Link>
-
-              <button onClick={() => setStoryOpen(true)} className="group inline-flex items-center gap-3 text-sm font-medium cursor-pointer">
-                <span className="relative w-12 h-12 rounded-full border-2 border-white/80 flex items-center justify-center group-hover:bg-white group-hover:text-neutral-950 transition">
-                  <span className="absolute inset-0 rounded-full border-2 border-white/40 animate-ping [animation-duration:2.4s]" />
-                  <Play size={18} className="ml-0.5 fill-current" />
+            <div className="relative flex h-full flex-col sm:flex-row">
+              {/* ── copy ── */}
+              <div className="relative z-10 flex flex-1 flex-col justify-center px-6 pt-9 sm:w-[54%] sm:flex-none sm:px-14 sm:pt-0 lg:pl-20">
+                <span data-tag className="mb-4 inline-flex w-fit items-center gap-2 rounded-full bg-black/15 px-3.5 py-1.5 text-[10px] sm:text-xs font-bold uppercase tracking-[0.18em] backdrop-blur-sm ring-1 ring-white/25">
+                  <span className="h-1.5 w-1.5 rounded-full" style={{ background: s.accent === '#111' ? '#fff' : s.accent }} />
+                  {s.tag}
                 </span>
-                Watch Our Story
-              </button>
-            </motion.div>
 
-            {/* social proof — real reviewers' photos */}
-            <motion.div {...fade(0.56)} className="flex items-center gap-4 mt-9 md:mt-10">
-              {reviewers.length > 0 && (
-                <div className="flex -space-x-3" aria-label="Recent reviewers">
-                  {reviewers.map((r, i) => (
-                    <ReviewerAvatar key={r.name + i} r={r} i={i} total={reviewers.length} />
+                <h2 className="font-heading uppercase leading-[0.95] text-[34px] sm:text-[52px] lg:text-[66px]">
+                  {s.lines.map((l, li) => (
+                    <span key={li} className="block overflow-hidden pb-1">
+                      <span data-line className="block">{l}</span>
+                    </span>
                   ))}
-                </div>
-              )}
-              <div className="leading-tight">
-                <p className="font-semibold text-base md:text-lg">
-                  {customerCount >= 10 ? `${formatCount(customerCount)} home chefs` : "Loved by home chefs"}
-                </p>
-                <p className="flex items-center gap-1.5 text-xs md:text-sm text-white/65 mt-0.5">
-                  {rating ? (
-                    <>
-                      <Star size={14} className="fill-amber-400 text-amber-400" />
-                      <span className="text-white font-semibold">{rating.avg}</span>
-                      from {rating.count} {rating.count === 1 ? "review" : "reviews"}
-                    </>
-                  ) : (
-                    "Join our masala family"
+                  <span className="block overflow-hidden pb-1">
+                    <span data-line className="block" style={{ color: s.accent }}>{s.highlight}</span>
+                  </span>
+                </h2>
+
+                <p data-fade className="mt-4 max-w-md text-sm sm:text-base leading-relaxed opacity-85">{s.text}</p>
+
+                {s.code && (
+                  <div data-fade className="mt-4 inline-flex w-fit items-center gap-3 rounded-2xl bg-white px-4 py-2 shadow-lg">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500">{s.code.label}:</span>
+                    <span className="font-heading text-xl sm:text-2xl font-black tracking-wide text-[#E5006D]">{s.code.code}</span>
+                  </div>
+                )}
+
+                <div data-fade className="mt-6 flex flex-wrap items-center gap-3">
+                  <Link
+                    href={s.cta.href}
+                    className="group inline-flex items-center gap-2 rounded-full bg-neutral-950 px-6 py-3.5 text-xs sm:text-sm font-bold uppercase tracking-wider text-white shadow-[0_12px_24px_-8px_rgba(0,0,0,0.6)] transition hover:-translate-y-0.5 hover:bg-white hover:text-neutral-950"
+                  >
+                    {s.cta.label}
+                    <span className="transition-transform group-hover:translate-x-1">▸</span>
+                  </Link>
+                  {s.cta2 && (
+                    <Link
+                      href={s.cta2.href}
+                      className="inline-flex items-center gap-2 rounded-full border-2 border-current px-6 py-3 text-xs sm:text-sm font-bold uppercase tracking-wider transition hover:bg-white hover:text-neutral-950 hover:border-white"
+                    >
+                      {s.cta2.label}
+                    </Link>
                   )}
-                </p>
+                </div>
               </div>
-            </motion.div>
-          </div>
+
+              {/* ── visual ── */}
+              <div className="relative h-[250px] sm:h-auto sm:flex-1">
+                <div data-depth="0.5" className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
+                  <div data-blob className="h-[240px] w-[240px] sm:h-[420px] sm:w-[420px] lg:h-[480px] lg:w-[480px] rounded-full bg-white/25 ring-1 ring-white/40 backdrop-blur-[2px]" />
+                </div>
+
+                <div data-depth="1" className="absolute left-1/2 top-1/2 w-[62%] sm:w-[68%] max-w-[460px] -translate-x-1/2 -translate-y-1/2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img data-hero-img src={s.hero} alt="" className="h-auto w-full drop-shadow-[0_28px_28px_rgba(0,0,0,0.38)]" />
+                </div>
+
+                {s.floats.map((f, k) => (
+                  <div key={k} data-depth={f.d} className={`absolute ${k > 0 ? 'hidden sm:block' : ''}`} style={{ left: `${f.x}%`, top: `${f.y}%`, width: `${f.w}%` }}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img data-float src={f.src} alt="" style={{ rotate: `${f.r}deg` }} className="h-auto w-full drop-shadow-[0_16px_16px_rgba(0,0,0,0.3)]" />
+                  </div>
+                ))}
+
+                {/* live catalogue product card on the first slide */}
+                {i === 0 && products[0] && (
+                  <div data-depth="1.2" className="absolute right-[6%] top-[8%] hidden w-[22%] max-w-[150px] sm:block">
+                    <div data-float className="aspect-square -rotate-6 rounded-2xl bg-white p-3 shadow-[0_20px_30px_-10px_rgba(0,0,0,0.4)]">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={products[0].image} alt={products[0].name} className="h-full w-full object-contain mix-blend-multiply" />
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </article>
+        ))}
+
+        {/* ninja mascot */}
+        <div data-ninja className="pointer-events-none absolute bottom-[58px] right-4 z-20 hidden w-20 sm:bottom-[74px] sm:right-10 sm:block sm:w-24 invisible">
+          <Ninja pose="victory" />
         </div>
 
-      </section>
+        {/* counter */}
+        <div className="absolute left-6 bottom-5 z-20 hidden items-baseline gap-1 font-heading text-sm font-bold sm:left-14 sm:bottom-8 sm:flex lg:left-20" style={{ color: SLIDES[index].ink }}>
+          <span className="text-2xl">{String(index + 1).padStart(2, '0')}</span>
+          <span className="opacity-60">/ {String(N).padStart(2, '0')}</span>
+        </div>
 
-        {/* category strip */}
-      <motion.div {...fade(0.7)} className="relative z-10 w-[95%] max-w-[1500px] mx-auto px-2 -mt-14 md:-mt-[70px]">
-        <div className="relative flex items-center rounded-2xl md:rounded-3xl bg-[#F6EEE3] text-neutral-900 shadow-2xl shadow-black/25 pr-3 md:pr-5">
-          <div ref={stripRef} className="flex-1 flex overflow-x-auto snap-x scrollbar-hide" style={{ scrollbarWidth: "none" }}>
-            {SPICE_CATEGORIES.map((c, i) => (
-              <Link
-                key={c.name}
-                href={c.href}
-                className={`group snap-start shrink-0 w-[34%] sm:w-[25%] lg:w-auto lg:flex-1 flex flex-col items-center gap-1.5 md:gap-2 px-2 py-4 md:py-5 ${
-                  i > 0 ? "border-l border-neutral-900/10 lg:border-l-0" : ""
-                } relative`}
+        {/* controls */}
+        <div className="absolute bottom-4 right-4 z-30 flex items-center gap-3 sm:bottom-7 sm:right-10">
+          <div className="flex items-center gap-1.5 rounded-full bg-black/25 px-3 py-2 backdrop-blur-md" role="tablist" aria-label="Choose slide">
+            {SLIDES.map((s, i) => (
+              <button
+                key={s.id}
+                role="tab"
+                aria-selected={i === index}
+                aria-label={`Go to slide ${i + 1}`}
+                onClick={() => go(i)}
+                className={`relative h-1.5 overflow-hidden rounded-full bg-white/40 transition-all duration-500 ${i === index ? 'w-9' : 'w-2.5 hover:bg-white/70'}`}
               >
-                {i > 0 && <span className="hidden lg:block absolute left-0 top-1/2 -translate-y-1/2 h-14 w-px bg-neutral-900/10" />}
-                <span className="w-20 h-12 md:w-28 md:h-16 group-hover:-translate-y-1 group-hover:scale-110 transition-transform duration-300 drop-shadow-[0_6px_6px_rgba(0,0,0,0.18)]">
-                  {c.image
-                    // eslint-disable-next-line @next/next/no-img-element
-                    ? <img src={c.image} alt="" className="w-full h-full object-contain" />
-                    : <SpiceArt kind={c.kind} colors={c.colors} id={`hero-${c.name}`} />}
-                </span>
-                <span className="text-[11px] md:text-sm font-semibold text-center leading-tight group-hover:text-red-600 transition">
-                  {c.name}
-                </span>
-              </Link>
+                <span data-progress className="absolute inset-0 origin-left scale-x-0 rounded-full bg-white" />
+              </button>
             ))}
           </div>
-          <button
-            onClick={scrollStrip}
-            aria-label="More categories"
-            className="shrink-0 ml-2 w-10 h-10 md:w-11 md:h-11 rounded-full bg-red-600 hover:bg-red-700 text-white flex items-center justify-center shadow-md transition cursor-pointer lg:hidden"
-          >
-            <ArrowRight size={18} />
+          <button onClick={prev} aria-label="Previous slide" className="grid h-10 w-10 place-items-center rounded-full bg-white text-neutral-950 shadow-lg transition hover:scale-110 hover:bg-neutral-950 hover:text-white sm:h-12 sm:w-12">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M15 18l-6-6 6-6" /></svg>
           </button>
-          <Link
-            href="/#shop"
-            aria-label="Shop all categories"
-            className="hidden lg:flex shrink-0 ml-2 w-11 h-11 rounded-full bg-red-600 hover:bg-red-700 text-white items-center justify-center shadow-md transition"
-          >
-            <ArrowRight size={18} />
-          </Link>
+          <button onClick={next} aria-label="Next slide" className="grid h-10 w-10 place-items-center rounded-full bg-white text-neutral-950 shadow-lg transition hover:scale-110 hover:bg-neutral-950 hover:text-white sm:h-12 sm:w-12">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18l6-6-6-6" /></svg>
+          </button>
         </div>
-      </motion.div>
-
-      {/* story video modal */}
-      <AnimatePresence>
-        {storyOpen && (
-          <motion.div
-            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[80] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
-            onClick={() => setStoryOpen(false)}
-            role="dialog" aria-modal="true" aria-label="Our story"
-          >
-            <motion.div
-              initial={{ scale: 0.92, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.92, opacity: 0 }}
-              transition={{ type: "spring", stiffness: 260, damping: 26 }}
-              className="relative w-full max-w-5xl aspect-video rounded-2xl overflow-hidden bg-black shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <video src={STORY_VIDEO} autoPlay controls playsInline className="w-full h-full object-contain" />
-              <button
-                onClick={() => setStoryOpen(false)}
-                aria-label="Close video"
-                className="absolute top-3 right-3 w-10 h-10 rounded-full bg-white/90 text-neutral-950 flex items-center justify-center hover:bg-white cursor-pointer"
-              >
-                <X size={20} />
-              </button>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </>
-  );
-};
-
-export default Herosection;
+      </div>
+    </section>
+  )
+}

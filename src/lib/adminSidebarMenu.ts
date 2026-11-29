@@ -5,7 +5,7 @@ import { GiFruitBowl } from "react-icons/gi";
 import { MdDeliveryDining } from "react-icons/md";
 import { RiCoupon2Line } from "react-icons/ri";
 import { FaRegStar } from "react-icons/fa";
-import { MdOutlinePayments } from "react-icons/md";
+import { MdOutlinePayments, MdOutlineWeb } from "react-icons/md";
 
 
 import {
@@ -145,4 +145,35 @@ export const adminSidebarMenu = [
   },
 
 
+  {
+    title: "Website",
+    url: "#",
+    icon: MdOutlineWeb,
+    submenu: [
+      {
+        title: "Home Banner",
+        url: "/admin/website/home-banner",
+      },
+      {
+        title: "Spice Ticker",
+        url: "/admin/website/spice-ticker",
+      },
+      {
+        title: "Promo Banner",
+        url: "/admin/website/promo-banner",
+      },
+      {
+        title: "Masala Deals",
+        url: "/admin/website/masala-deals",
+      },
+      {
+        title: "Trending Videos",
+        url: "/admin/website/trending-videos",
+      },
+      {
+        title: "Spice Story",
+        url: "/admin/website/spice-story",
+      },
+    ],
+  },
 ];

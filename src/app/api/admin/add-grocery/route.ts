@@ -5,6 +5,7 @@ import { uploadOnCloudinary } from "@/lib/cloudinary";
 import Grocery, { UNITS, IVariant } from "@/models/grocery.models";
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 
 /**
  * Create a product with one or more pack-size variants.
@@ -12,9 +13,10 @@ const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
  * multipart/form-data:
  *   name, category, description?    product details
  *   image                           main product photo (required)
- *   variants                        JSON: [{ quantity, unit, price, discount?, stock }]
- *                                   price = MRP before discount; first row is the default
+ *   variants                        JSON: [{ quantity, unit, sellingPrice, mrp?, stock }]
+ *                                   (legacy { price, discount } is still accepted); first row is the default
  *   variantImage_<index>            optional photo for that variant
+ *   variantVideo_<index>            optional short video for that variant
  */
 export async function POST(req: NextRequest) {
   try {
@@ -53,21 +55,36 @@ export async function POST(req: NextRequest) {
     }
 
     const seen = new Set<string>();
-    const parsed: (Omit<IVariant, "image"> & { file?: File })[] = [];
+    const parsed: (Omit<IVariant, "image" | "video"> & { file?: File; videoFile?: File })[] = [];
 
     for (let i = 0; i < rawVariants.length; i++) {
       const v = rawVariants[i] ?? {};
       const row = `Variant ${i + 1}`;
       const quantity = Number(v.quantity);
       const unit = String(v.unit ?? "");
-      const mrp = Number(v.price);
-      const discount = v.discount === "" || v.discount == null ? 0 : Number(v.discount);
       const stock = Number(v.stock);
+
+      // new format: selling price (+ optional MRP). Legacy: MRP as `price` + discount %.
+      let price: number;
+      let mrp: number | undefined;
+      if (v.sellingPrice != null && v.sellingPrice !== "") {
+        price = Number(v.sellingPrice);
+        mrp = v.mrp === "" || v.mrp == null ? undefined : Number(v.mrp);
+        if (!Number.isFinite(price) || price <= 0) return bad(`${row}: enter a selling price greater than 0`);
+        if (mrp !== undefined && (!Number.isFinite(mrp) || mrp <= 0)) return bad(`${row}: MRP must be greater than 0`);
+        if (mrp !== undefined && mrp < price) return bad(`${row}: MRP can't be lower than the selling price`);
+      } else {
+        const legacyMrp = Number(v.price);
+        const disc = v.discount === "" || v.discount == null ? 0 : Number(v.discount);
+        if (!Number.isFinite(legacyMrp) || legacyMrp <= 0) return bad(`${row}: enter a price greater than 0`);
+        if (!Number.isFinite(disc) || disc < 0 || disc > 100) return bad(`${row}: discount must be 0–100`);
+        price = disc > 0 ? round2(legacyMrp * (1 - disc / 100)) : legacyMrp;
+        mrp = disc > 0 ? legacyMrp : undefined;
+      }
+      const discount = mrp && mrp > price ? Math.round(((mrp - price) / mrp) * 100) : 0;
 
       if (!Number.isFinite(quantity) || quantity <= 0) return bad(`${row}: enter a size greater than 0`);
       if (!(UNITS as readonly string[]).includes(unit)) return bad(`${row}: choose a unit`);
-      if (!Number.isFinite(mrp) || mrp <= 0) return bad(`${row}: enter a price greater than 0`);
-      if (!Number.isFinite(discount) || discount < 0 || discount > 100) return bad(`${row}: discount must be 0–100`);
       if (!Number.isInteger(stock) || stock < 0) return bad(`${row}: stock must be a whole number (0 or more)`);
 
       const label = `${formatQty(quantity)} ${unit}`;
@@ -80,16 +97,22 @@ export async function POST(req: NextRequest) {
         if (err) return bad(err);
       }
 
-      const price = discount > 0 ? round2(mrp * (1 - discount / 100)) : mrp;
+      const video = form.get(`variantVideo_${i}`);
+      if (video != null && video !== "") {
+        if (!(video instanceof File) || !video.type.startsWith("video/")) return bad(`${row} video must be a video file`);
+        if (video.size > MAX_VIDEO_BYTES) return bad(`${row} video must be under 50 MB`);
+      }
+
       parsed.push({
         label,
         quantity,
         unit,
         price,
-        originalPrice: discount > 0 ? mrp : undefined,
+        originalPrice: mrp && mrp > price ? mrp : undefined,
         discount,
         stock,
         file: file instanceof File && file.size > 0 ? file : undefined,
+        videoFile: video instanceof File && video.size > 0 ? video : undefined,
       });
     }
 
@@ -100,8 +123,15 @@ export async function POST(req: NextRequest) {
     ]);
     if (!mainUrl) throw new Error("Main image upload failed");
     if (parsed.some((v, i) => v.file && !variantUrls[i])) throw new Error("A variant image failed to upload");
+    const videoUrls = await Promise.all(parsed.map((v) => (v.videoFile ? uploadOnCloudinary(v.videoFile) : Promise.resolve(null))));
+    if (parsed.some((v, i) => v.videoFile && !videoUrls[i])) throw new Error("A variant video failed to upload");
 
-    const variants: IVariant[] = parsed.map(({ file, ...v }, i) => ({ ...v, ...(variantUrls[i] ? { image: variantUrls[i] as string } : {}) }));
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const variants: IVariant[] = parsed.map(({ file, videoFile, ...v }, i) => ({
+      ...v,
+      ...(variantUrls[i] ? { image: variantUrls[i] as string } : {}),
+      ...(videoUrls[i] ? { video: videoUrls[i] as string } : {}),
+    }));
     const def = variants[0];
 
     const grocery = await Grocery.create({

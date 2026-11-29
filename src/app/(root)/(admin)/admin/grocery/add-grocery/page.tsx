@@ -2,7 +2,7 @@
 
 import {
   PlusCircle, Package, Tag, ImageIcon, CheckCircle2, X, Upload, ChevronDown,
-  Trash2, Layers, AlignLeft, AlertCircle, Copy, Camera,
+  Trash2, Layers, AlignLeft, AlertCircle, Copy, Camera, Video, Zap,
 } from "lucide-react"
 import React, { ChangeEvent, useCallback, useEffect, useRef, useState } from "react"
 import { motion, AnimatePresence } from "motion/react"
@@ -19,6 +19,7 @@ const UNIT_GROUPS = [
   { label: "Count", items: ["piece", "pack"] },
 ]
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024
+const MAX_VIDEO_BYTES = 50 * 1024 * 1024
 
 interface Category { _id: string; name: string }
 
@@ -26,17 +27,35 @@ interface VariantRow {
   id: number
   quantity: string
   unit: string
-  price: string    // MRP
-  discount: string
+  mrp: string          // optional, shown struck through
+  sellingPrice: string // what the customer pays
   stock: string
   file: File | null
   preview: string | null
+  video: File | null
+  videoPreview: string | null
 }
 
 let nextId = 1
-const emptyRow = (unit = "g"): VariantRow => ({
-  id: nextId++, quantity: "", unit, price: "", discount: "", stock: "", file: null, preview: null,
+const emptyRow = (unit = "g", seed: Partial<VariantRow> = {}): VariantRow => ({
+  id: nextId++, quantity: "", unit, mrp: "", sellingPrice: "", stock: "", file: null, preview: null, video: null, videoPreview: null, ...seed,
 })
+
+const UNIT_ALIASES: Record<string, string> = {
+  g: "g", gm: "g", gms: "g", gram: "g", grams: "g", gr: "g",
+  kg: "kg", kgs: "kg", kilo: "kg",
+  ml: "ml", l: "liter", lt: "liter", ltr: "liter", liter: "liter", litre: "liter",
+  pc: "piece", pcs: "piece", piece: "piece", pieces: "piece",
+  pk: "pack", pack: "pack", packs: "pack",
+}
+/** "50g, 100 g, 1kg" → [{quantity:"50",unit:"g"}, …] */
+const parseSizes = (text: string, fallbackUnit: string) =>
+  text.split(/[,\n]+/).map((t) => t.trim()).filter(Boolean).map((t) => {
+    const m = t.match(/^(\d+(?:\.\d+)?)\s*([a-zA-Z]*)$/)
+    if (!m) return null
+    const unit = m[2] ? UNIT_ALIASES[m[2].toLowerCase()] : fallbackUnit
+    return unit ? { quantity: m[1], unit } : null
+  })
 
 const round2 = (n: number) => Math.round(n * 100) / 100
 const fmtQty = (q: string) => (q && !isNaN(Number(q)) ? String(round2(Number(q))) : "")
@@ -54,6 +73,9 @@ export default function AddGrocery() {
   const [loading, setLoading] = useState(false)
   const [success, setSuccess] = useState(false)
   const [categories, setCategories] = useState<Category[]>([])
+  const [quick, setQuick] = useState({ sizes: "", unit: "g", mrp: "", sellingPrice: "", stock: "" })
+  const [quickMsg, setQuickMsg] = useState("")
+  const [progress, setProgress] = useState<number | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -99,9 +121,41 @@ export default function AddGrocery() {
   const duplicateRow = (row: VariantRow) =>
     setVariants((rows) => {
       const i = rows.findIndex((r) => r.id === row.id)
-      const copy = { ...row, id: nextId++, quantity: "", file: null, preview: null }
+      const copy = { ...row, id: nextId++, quantity: "", file: null, preview: null, video: null, videoPreview: null }
       return [...rows.slice(0, i + 1), copy, ...rows.slice(i + 1)]
     })
+  const setRowVideo = (id: number, file?: File) => {
+    if (!file) return
+    if (!file.type.startsWith("video/")) { setErrors((p) => ({ ...p, [`${id}.video`]: "Not a video" })); return }
+    if (file.size > MAX_VIDEO_BYTES) { setErrors((p) => ({ ...p, [`${id}.video`]: "Max 50 MB" })); return }
+    updateRow(id, { video: file, videoPreview: URL.createObjectURL(file) })
+  }
+
+  /** add many sizes in one go — fills an empty first row instead of leaving it blank */
+  const quickAdd = () => {
+    const parsed = parseSizes(quick.sizes, quick.unit)
+    if (!parsed.length) { setQuickMsg("Type sizes like: 50g, 100g, 250g, 1kg"); return }
+    if (parsed.some((x) => !x)) { setQuickMsg("Couldn't read one of the sizes — use a number and a unit, e.g. 250g"); return }
+    const seed = { mrp: quick.mrp, sellingPrice: quick.sellingPrice, stock: quick.stock }
+    setVariants((rows) => {
+      const keep = rows.filter((r) => r.quantity || r.sellingPrice || r.mrp || r.stock || r.file || r.video)
+      const existing = new Set(keep.map((r) => `${fmtQty(r.quantity)} ${r.unit}`))
+      const fresh = parsed
+        .filter((x) => x && !existing.has(`${fmtQty(x.quantity)} ${x.unit}`))
+        .map((x) => emptyRow(x!.unit, { quantity: x!.quantity, ...seed }))
+      return [...keep, ...fresh].length ? [...keep, ...fresh] : [emptyRow()]
+    })
+    setQuickMsg(`Added ${parsed.length} size${parsed.length > 1 ? "s" : ""}.`)
+    setQuick((q) => ({ ...q, sizes: "" }))
+    clearError("variants")
+  }
+
+  /** copy one value into every row (empty cells only unless overwrite) */
+  const fillAll = (field: "mrp" | "sellingPrice" | "stock", value: string) => {
+    if (!value) return
+    setVariants((rows) => rows.map((r) => ({ ...r, [field]: value })))
+  }
+
   const removeRow = (id: number) => setVariants((rows) => (rows.length > 1 ? rows.filter((r) => r.id !== id) : rows))
   const makeDefault = (id: number) =>
     setVariants((rows) => [rows.find((r) => r.id === id)!, ...rows.filter((r) => r.id !== id)])
@@ -125,8 +179,10 @@ export default function AddGrocery() {
       const q = Number(v.quantity)
       if (!v.quantity || isNaN(q) || q <= 0) e[`${v.id}.quantity`] = "Size > 0"
       if (!v.unit) e[`${v.id}.unit`] = "Unit"
-      if (!v.price || isNaN(Number(v.price)) || Number(v.price) <= 0) e[`${v.id}.price`] = "Price > 0"
-      if (v.discount && (isNaN(Number(v.discount)) || Number(v.discount) < 0 || Number(v.discount) > 100)) e[`${v.id}.discount`] = "0–100"
+      const sp = Number(v.sellingPrice), mrp = Number(v.mrp)
+      if (!v.sellingPrice || isNaN(sp) || sp <= 0) e[`${v.id}.sellingPrice`] = "Price > 0"
+      if (v.mrp && (isNaN(mrp) || mrp <= 0)) e[`${v.id}.mrp`] = "MRP > 0"
+      else if (v.mrp && sp > 0 && mrp < sp) e[`${v.id}.mrp`] = "MRP < price"
       if (v.stock === "" || !Number.isInteger(Number(v.stock)) || Number(v.stock) < 0) e[`${v.id}.stock`] = "Whole no."
       if (v.quantity && v.unit) {
         const label = `${fmtQty(v.quantity)} ${v.unit}`
@@ -160,14 +216,21 @@ export default function AddGrocery() {
         JSON.stringify(variants.map((v) => ({
           quantity: Number(v.quantity),
           unit: v.unit,
-          price: Number(v.price),
-          discount: v.discount ? Number(v.discount) : 0,
+          sellingPrice: Number(v.sellingPrice),
+          mrp: v.mrp ? Number(v.mrp) : "",
           stock: Number(v.stock),
         }))),
       )
-      variants.forEach((v, i) => { if (v.file) fd.append(`variantImage_${i}`, v.file) })
+      variants.forEach((v, i) => {
+        if (v.file) fd.append(`variantImage_${i}`, v.file)
+        if (v.video) fd.append(`variantVideo_${i}`, v.video)
+      })
 
-      await axios.post("/api/admin/add-grocery", fd, { headers: { "Content-Type": "multipart/form-data" } })
+      setProgress(0)
+      await axios.post("/api/admin/add-grocery", fd, {
+        headers: { "Content-Type": "multipart/form-data" },
+        onUploadProgress: (ev) => { if (ev.total) setProgress(Math.round((ev.loaded / ev.total) * 100)) },
+      })
 
       setSuccess(true)
       resetForm()
@@ -176,6 +239,7 @@ export default function AddGrocery() {
       setServerError(err?.response?.data?.message || "Could not add the product. Please try again.")
     } finally {
       setLoading(false)
+      setProgress(null)
     }
   }
 
@@ -326,46 +390,78 @@ export default function AddGrocery() {
         <div className="flex flex-wrap items-end justify-between gap-2 mb-3">
           <div>
             <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">2 · Variants (pack sizes)</p>
-            <p className="text-xs text-gray-400 mt-0.5">Price is the MRP — discount is applied on top. The first row is the default shown on cards.</p>
+            <p className="text-xs text-gray-400 mt-0.5">Enter the selling price (what customers pay) and, optionally, the MRP to show a discount. The first row is the default.</p>
           </div>
           <span className="text-xs font-semibold text-gray-500 bg-gray-100 rounded-lg px-2.5 py-1">
             {variants.length} {variants.length === 1 ? "variant" : "variants"} · {totalStock} in stock
           </span>
         </div>
 
+        {/* quick add: many sizes at once */}
+        <div className="mb-4 rounded-xl border border-orange-200 bg-orange-50/50 p-3.5">
+          <p className="flex items-center gap-1.5 text-[13px] font-bold text-gray-800"><Zap className="w-4 h-4 text-orange-500" /> Quick add sizes</p>
+          <p className="text-[11px] text-gray-500 mt-0.5">Type all pack sizes at once, separated by commas — price and stock below are filled into every new row.</p>
+          <div className="mt-2.5 grid gap-2 sm:grid-cols-[2fr_80px_1fr_1fr_1fr_auto]">
+            <input value={quick.sizes} onChange={(e) => { setQuick((q) => ({ ...q, sizes: e.target.value })); setQuickMsg("") }} onKeyDown={(e) => e.key === "Enter" && quickAdd()} placeholder="50g, 100g, 250g, 500g, 1kg" className={cellClass()} />
+            <select value={quick.unit} onChange={(e) => setQuick((q) => ({ ...q, unit: e.target.value }))} className={cellClass() + " cursor-pointer"} aria-label="Default unit" title="Unit used when a size has no unit">
+              {UNIT_GROUPS.flatMap((g) => g.items).map((u) => <option key={u} value={u}>{u}</option>)}
+            </select>
+            <input type="number" inputMode="decimal" value={quick.mrp} onChange={(e) => setQuick((q) => ({ ...q, mrp: e.target.value }))} placeholder="MRP ₹" className={cellClass()} />
+            <input type="number" inputMode="decimal" value={quick.sellingPrice} onChange={(e) => setQuick((q) => ({ ...q, sellingPrice: e.target.value }))} placeholder="Selling ₹" className={cellClass()} />
+            <input type="number" inputMode="numeric" value={quick.stock} onChange={(e) => setQuick((q) => ({ ...q, stock: e.target.value }))} placeholder="Stock" className={cellClass()} />
+            <button type="button" onClick={quickAdd} className="rounded-lg bg-orange-500 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-600">Add sizes</button>
+          </div>
+          {quickMsg && <p className="mt-1.5 text-[11px] font-medium text-orange-700">{quickMsg}</p>}
+          {variants.length > 1 && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[11px] text-gray-500">
+              Set for all rows:
+              <button type="button" onClick={() => fillAll("stock", window.prompt("Stock for every size?") || "")} className="rounded-md border border-gray-200 bg-white px-2 py-1 font-semibold text-gray-700 hover:border-gray-900">Stock</button>
+              <button type="button" onClick={() => fillAll("mrp", window.prompt("MRP for every size?") || "")} className="rounded-md border border-gray-200 bg-white px-2 py-1 font-semibold text-gray-700 hover:border-gray-900">MRP</button>
+              <button type="button" onClick={() => fillAll("sellingPrice", window.prompt("Selling price for every size?") || "")} className="rounded-md border border-gray-200 bg-white px-2 py-1 font-semibold text-gray-700 hover:border-gray-900">Selling price</button>
+            </div>
+          )}
+        </div>
+
         {/* column headings (desktop) */}
-        <div className="hidden lg:grid grid-cols-[56px_1.3fr_1fr_0.8fr_0.8fr_1fr_92px] gap-3 px-3 pb-2 text-[11px] font-bold text-gray-400 uppercase tracking-wider">
-          <span>Photo</span><span>Size *</span><span>MRP (₹) *</span><span>Disc. %</span><span>Stock *</span><span>Customer pays</span><span />
+        <div className="hidden lg:grid grid-cols-[104px_1.3fr_1fr_1fr_0.6fr_0.8fr_92px] gap-3 px-3 pb-2 text-[11px] font-bold text-gray-400 uppercase tracking-wider">
+          <span>Photo · Video</span><span>Size *</span><span>MRP (₹)</span><span>Selling price *</span><span>Off</span><span>Stock *</span><span />
         </div>
 
         <div className="space-y-2.5">
           <AnimatePresence initial={false}>
             {variants.map((v, i) => {
-              const mrp = Number(v.price)
-              const disc = Number(v.discount) || 0
-              const pays = mrp > 0 ? (disc > 0 ? round2(mrp * (1 - disc / 100)) : mrp) : null
+              const mrp = Number(v.mrp)
+              const sp = Number(v.sellingPrice)
+              const off = mrp > 0 && sp > 0 && mrp > sp ? Math.round(((mrp - sp) / mrp) * 100) : 0
               const e = (f: string) => errors[`${v.id}.${f}`]
               return (
                 <motion.div
                   key={v.id}
                   layout
                   initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: 20 }}
-                  className={`relative grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-[56px_1.3fr_1fr_0.8fr_0.8fr_1fr_92px] gap-3 items-start lg:items-center rounded-xl border p-3 ${i === 0 ? "border-green-200 bg-green-50/40" : "border-gray-200 bg-gray-50/60"}`}
+                  className={`relative grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-[104px_1.3fr_1fr_1fr_0.6fr_0.8fr_92px] gap-3 items-start lg:items-center rounded-xl border p-3 ${i === 0 ? "border-green-200 bg-green-50/40" : "border-gray-200 bg-gray-50/60"}`}
                 >
                   {/* photo */}
-                  <div className="col-span-2 sm:col-span-4 lg:col-span-1 flex items-center gap-3 lg:block">
-                    <label className="relative w-14 h-14 rounded-lg border border-dashed border-gray-300 bg-white flex items-center justify-center cursor-pointer overflow-hidden hover:border-green-400 transition" title="Optional photo for this size">
+                  <div className="col-span-2 sm:col-span-4 lg:col-span-1 flex items-center gap-3 lg:gap-1.5">
+                    <label className="relative w-12 h-12 shrink-0 rounded-lg border border-dashed border-gray-300 bg-white flex items-center justify-center cursor-pointer overflow-hidden hover:border-green-400 transition" title="Optional photo for this size">
                       {v.preview
                         // eslint-disable-next-line @next/next/no-img-element
                         ? <img src={v.preview} alt="" className="w-full h-full object-contain p-0.5" />
                         : <Camera className="w-4 h-4 text-gray-400" />}
                       <input type="file" accept="image/*" className="hidden" onChange={(ev) => setRowImage(v.id, ev.target.files?.[0])} />
                     </label>
+                    <label className="relative w-12 h-12 shrink-0 rounded-lg border border-dashed border-gray-300 bg-white flex items-center justify-center cursor-pointer overflow-hidden hover:border-orange-400 transition" title="Optional short video for this size (max 50 MB)">
+                      {v.videoPreview
+                        ? <video src={v.videoPreview} muted loop autoPlay playsInline className="w-full h-full object-cover" />
+                        : <Video className="w-4 h-4 text-gray-400" />}
+                      <input type="file" accept="video/mp4,video/webm,video/quicktime" className="hidden" onChange={(ev) => setRowVideo(v.id, ev.target.files?.[0])} />
+                    </label>
+                    {v.video && <button type="button" onClick={() => updateRow(v.id, { video: null, videoPreview: null })} className="hidden lg:block text-[10px] text-red-500 hover:underline" title="Remove video">✕</button>}
                     <div className="lg:hidden text-xs">
                       <p className="font-semibold text-gray-700">Variant {i + 1} {i === 0 && <span className="ml-1 text-green-600">· Default</span>}</p>
-                      <p className="text-gray-400">{v.preview ? <button type="button" className="text-red-500 hover:underline" onClick={() => updateRow(v.id, { file: null, preview: null })}>Remove photo</button> : "Photo optional — uses main image"}</p>
+                      <p className="text-gray-400">{v.preview || v.video ? <button type="button" className="text-red-500 hover:underline" onClick={() => updateRow(v.id, { file: null, preview: null, video: null, videoPreview: null })}>Remove photo & video</button> : "Photo & video optional"}</p>
                     </div>
-                    {e("file") && <p className="text-red-400 text-[10px] mt-1">{e("file")}</p>}
+                    {(e("file") || e("video")) && <p className="text-red-400 text-[10px] mt-1">{e("file") || e("video")}</p>}
                   </div>
 
                   {/* size + unit */}
@@ -395,27 +491,36 @@ export default function AddGrocery() {
 
                   {/* MRP */}
                   <div>
-                    <span className={cellLabel}>MRP (₹) *</span>
+                    <span className={cellLabel}>MRP (₹)</span>
                     <div className="relative">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400">₹</span>
                       <input
-                        type="number" inputMode="decimal" min={0} value={v.price} placeholder="0"
-                        className={cellClass(e("price")) + " pl-7"}
-                        onChange={(ev) => updateRow(v.id, { price: ev.target.value })}
+                        type="number" inputMode="decimal" min={0} value={v.mrp} placeholder="optional"
+                        className={cellClass(e("mrp")) + " pl-7"}
+                        onChange={(ev) => updateRow(v.id, { mrp: ev.target.value })}
                       />
                     </div>
-                    {e("price") && <p className="text-red-400 text-[10px] mt-1">{e("price")}</p>}
+                    {e("mrp") && <p className="text-red-400 text-[10px] mt-1">{e("mrp")}</p>}
                   </div>
 
-                  {/* discount */}
+                  {/* selling price */}
                   <div>
-                    <span className={cellLabel}>Disc. %</span>
-                    <input
-                      type="number" inputMode="decimal" min={0} max={100} value={v.discount} placeholder="0"
-                      className={cellClass(e("discount"))}
-                      onChange={(ev) => updateRow(v.id, { discount: ev.target.value })}
-                    />
-                    {e("discount") && <p className="text-red-400 text-[10px] mt-1">{e("discount")}</p>}
+                    <span className={cellLabel}>Selling price *</span>
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400">₹</span>
+                      <input
+                        type="number" inputMode="decimal" min={0} value={v.sellingPrice} placeholder="0"
+                        className={cellClass(e("sellingPrice")) + " pl-7 font-semibold"}
+                        onChange={(ev) => updateRow(v.id, { sellingPrice: ev.target.value })}
+                      />
+                    </div>
+                    {e("sellingPrice") && <p className="text-red-400 text-[10px] mt-1">{e("sellingPrice")}</p>}
+                  </div>
+
+                  {/* discount (auto) */}
+                  <div>
+                    <span className={cellLabel}>Off</span>
+                    <p className="py-2 text-sm font-bold">{off > 0 ? <span className="text-green-600">{off}%</span> : <span className="font-normal text-gray-300">—</span>}</p>
                   </div>
 
                   {/* stock */}
@@ -427,14 +532,6 @@ export default function AddGrocery() {
                       onChange={(ev) => updateRow(v.id, { stock: ev.target.value })}
                     />
                     {e("stock") && <p className="text-red-400 text-[10px] mt-1">{e("stock")}</p>}
-                  </div>
-
-                  {/* customer pays */}
-                  <div>
-                    <span className={cellLabel}>Customer pays</span>
-                    <p className="text-sm font-bold text-gray-800 py-2">
-                      {pays != null ? <>₹{pays}{disc > 0 && <span className="ml-1.5 text-[11px] font-normal text-gray-400 line-through">₹{mrp}</span>}</> : <span className="text-gray-300 font-normal">—</span>}
-                    </p>
                   </div>
 
                   {/* actions */}
@@ -493,7 +590,7 @@ export default function AddGrocery() {
                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
               </svg>
-              Uploading & saving…
+              {progress !== null && progress < 100 ? `Uploading ${progress}%…` : "Saving…"}
             </>
           ) : (
             <><PlusCircle className="w-4 h-4" /> Add product with {variants.length} {variants.length === 1 ? "variant" : "variants"}</>

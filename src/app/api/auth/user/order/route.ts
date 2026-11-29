@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import mongoose from "mongoose";
 import Razorpay from "razorpay";
 import emitEventHandler from "@/lib/emitEventHandler";
+import { evaluateCoupon, redeemCoupon } from "@/lib/coupons";
 
 export async function POST(req: NextRequest) {
   try {
@@ -81,6 +82,31 @@ export async function POST(req: NextRequest) {
 
     const parsedTotal = Number(totalAmount);
 
+    /* ───────────────────────── COUPON (re-checked on the server) ───────────────────────── */
+
+    const subtotal = validatedItems.reduce((sum: number, i: { price: number; quantity: number }) => sum + i.price * i.quantity, 0);
+    let appliedCoupon: string | null = null;
+    let discount = 0;
+
+    if (body.couponCode) {
+      const result = await evaluateCoupon(body.couponCode, subtotal);
+      if (!result.ok) {
+        return NextResponse.json({ success: false, message: `Coupon: ${result.message}` }, { status: 400 });
+      }
+      appliedCoupon = result.code;
+      discount = result.discountAmount;
+    }
+
+    // the total can never be lower than items minus the real coupon discount
+    if (parsedTotal < subtotal - discount - 0.5) {
+      return NextResponse.json({ success: false, message: "Order total does not match. Please refresh and try again." }, { status: 400 });
+    }
+
+    // count the coupon use (atomic — fails if someone just used the last one)
+    if (appliedCoupon && !(await redeemCoupon(appliedCoupon))) {
+      return NextResponse.json({ success: false, message: "Coupon: this coupon is no longer available" }, { status: 400 });
+    }
+
     /* ───────────────────────── COD FLOW ───────────────────────── */
 
     if (paymentMethod === "cod") {
@@ -91,6 +117,8 @@ export async function POST(req: NextRequest) {
         totalAmount: parsedTotal,
         address,
         isPaid: false,
+        couponCode: appliedCoupon,
+        discount,
       });
 
       await emitEventHandler("new-order", order);
@@ -133,6 +161,8 @@ export async function POST(req: NextRequest) {
     address,
     razorpayOrderId: razorpayOrder.id,
     isPaid: false,
+    couponCode: appliedCoupon,
+    discount,
   });
 
     console.log(" ONLINE ORDER CREATED:", order._id);

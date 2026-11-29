@@ -5,19 +5,22 @@ import PromoBanner from './PromoBanner'
 import FeaturedCarousel, { FeaturedProduct } from './FeaturedCarousel'
 import User from "@/models/user.models";
 import Review from "@/models/review.model";
-import OriginsBanner from "@/components/OriginsBanner";
+import MasalaDeals from "@/components/MasalaDeals";
+import { getUsableCoupons } from "@/lib/coupons";
 import BestSeller from "@/components/BestSeller";
 import IngredientsStory from "@/components/IngredientsStory";
 import Footer from "@/components/Footer";
 import connectDB from '@/lib/db';
 import Grocery from '@/models/grocery.models';
-import CategorySection from './Categorysection';
+import ProductShowcase from './Categorysection';
 import { IGrocery } from '@/types/grocery';
+import { getHomeBanner } from '@/lib/homeBanner';
+import { getDeals, getPromo, getStory, getTicker, getTrending } from '@/lib/siteContent';
 
 const UserDashboard = async () => {
   await connectDB()
 
-  const [raw, customerCount, reviewStats, recentReviews, featuredRaw, ratingByProduct] = await Promise.all([
+  const [raw, customerCount, reviewStats, recentReviews, featuredRaw, ratingByProduct, banner, ticker, promo, deals, liveCoupons, trending, story] = await Promise.all([
     Grocery.find().lean(),
     User.countDocuments({ role: 'user' }).catch(() => 0),
     Review.aggregate([{ $group: { _id: null, avg: { $avg: '$rating' }, count: { $sum: 1 } } }]).catch(() => []),
@@ -26,6 +29,13 @@ const UserDashboard = async () => {
     // products the admin starred in View Grocery
     Grocery.find({ featured: true }).sort({ featuredAt: -1, createdAt: -1 }).limit(15).lean().catch(() => []),
     Review.aggregate([{ $group: { _id: '$groceryId', avg: { $avg: '$rating' }, count: { $sum: 1 } } }]).catch(() => []),
+    getHomeBanner(),
+    getTicker(),
+    getPromo(),
+    getDeals(),
+    getUsableCoupons(),
+    getTrending(),
+    getStory(),
   ])
 
   const ratings = new Map<string, { avg: number; count: number }>(
@@ -87,31 +97,18 @@ const UserDashboard = async () => {
     reviewCount:   ratings.get(String(item._id))?.count ?? 0,
   }))
 
-  // Group by category
-  const grouped = groceries.reduce<Record<string, IGrocery[]>>((acc, item) => {
-    const key = (item.category || 'other').toLowerCase()
-    if (!acc[key]) acc[key] = []
-    acc[key].push(item)
-    return acc
-  }, {})
-
   return (
     <div>
-      <Herosection customerCount={customerCount} reviewers={reviewers} rating={rating} />
-      <SpiceTicker />
-      <PromoBanner />
+      <Herosection banner={banner} products={groceries.map((g) => ({ _id: String(g._id), name: g.name, image: g.image }))} />
+      <SpiceTicker config={ticker} />
+      <PromoBanner config={promo} />
       <FeaturedCarousel products={featured} />
 
-      {/* One section per category — Blinkit style */}
-      <div id="shop" className="scroll-mt-40">
-        {Object.entries(grouped).map(([category, items], i) => (
-          <CategorySection key={category} category={category} items={items} index={i} />
-        ))}
-      </div>
+      <ProductShowcase products={groceries} />
 
-      <OriginsBanner />
-      <BestSeller />
-      <IngredientsStory />
+      <MasalaDeals config={deals} coupons={liveCoupons} />
+      <BestSeller config={trending.config} reels={trending.reels} />
+      <IngredientsStory config={story} />
       <Footer flush />
     </div>
   )
@@ -162,7 +159,7 @@ export default UserDashboard
 //       </div>
       
 //       <InfoProducts />
-//       <BestSeller />
+//       <BestSeller config={trending.config} reels={trending.reels} />
 //       <Customer />
 //       <NewsLetter />
 //       <Footer />

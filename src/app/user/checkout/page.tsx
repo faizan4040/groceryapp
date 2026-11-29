@@ -141,6 +141,14 @@ const [couponLoading,   setCouponLoading]   = useState(false)
 const [discountAmount,  setDiscountAmount]  = useState(0)   // ← NEW: actual ₹ from API
 const [appliedCode,     setAppliedCode]     = useState('')  // ← NEW: confirmed code
 
+// pre-fill a code the customer tapped on a "Masala Deals" card
+useEffect(() => {
+  try {
+    const saved = localStorage.getItem('lazzatbits:coupon')
+    if (saved) setCoupon((c) => c || saved) // eslint-disable-line react-hooks/set-state-in-effect
+  } catch { /* storage unavailable */ }
+}, [])
+
   /* ── Map position ── */
   const [position,      setPosition]      = useState<[number, number] | null>(null)
   const [mapReady,      setMapReady]       = useState(false)
@@ -273,6 +281,7 @@ const handleCoupon = async () => {
       longitude:   position ? position[1] : null,
     },
     paymentMethod: paymentMethod === 'upi' ? 'online' : 'cod',
+    couponCode:    couponApplied && appliedCode ? appliedCode : undefined,
     ...extraFields,
   })
 

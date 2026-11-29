@@ -34,6 +34,8 @@ export interface IOrder extends Document {
 
   razorpayOrderId?:   string;
   razorpayPaymentId?: string;
+  couponCode?:   string;
+  discount?:     number;
   createdAt?:    Date;
   updatedAt?:    Date;
 }
@@ -90,6 +92,8 @@ const OrderSchema = new Schema<IOrder>({
 
   razorpayOrderId:   { type: String },
   razorpayPaymentId: { type: String },
+  couponCode:        { type: String, default: null },
+  discount:          { type: Number, default: 0 },
 
 }, { timestamps: true });
 

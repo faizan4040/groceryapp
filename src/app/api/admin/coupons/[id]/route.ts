@@ -1,11 +1,13 @@
 import connectDB from "@/lib/db";
 import couponsModel from "@/models/coupons.model";
 import { NextRequest, NextResponse } from "next/server";
+import { isAdmin } from "@/lib/requireAdmin";
 
 export async function DELETE(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  if (!(await isAdmin())) return NextResponse.json({ message: 'Unauthorized' }, { status: 403 })
   try {
     await connectDB();
 

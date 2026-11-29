@@ -16,7 +16,7 @@ export interface IGrocery {
   reviewCount?: number
   tags?: string[]
   highlights?: (string | { title: string; text?: string })[]
-  variants?: { label: string; price: number; originalPrice?: number; discount?: number; stock?: number; quantity?: number; unit?: string; image?: string; _id?: string }[]
+  variants?: { label: string; price: number; originalPrice?: number; discount?: number; stock?: number; quantity?: number; unit?: string; image?: string; video?: string; _id?: string }[]
   ingredients?: string
   nutrition?: { label: string; value: string }[]
   nutritionServing?: string

@@ -1,6 +1,17 @@
 import connectDB from '@/lib/db';
 import Review from '@/models/review.model';
 import { NextRequest, NextResponse } from 'next/server';
+import mongoose from 'mongoose';
+import { auth } from '@/auth';
+import User from '@/models/user.models';
+import { isAdmin } from '@/lib/requireAdmin';
+
+/** The signed-in user's database record (never trust a userId sent by the browser). */
+async function sessionUser() {
+  const session = await auth();
+  if (!session?.user?.email) return null;
+  return User.findOne({ email: session.user.email }, '_id role').lean<{ _id: mongoose.Types.ObjectId; role?: string }>();
+}
 
 export async function GET(req: NextRequest) {
   try {
@@ -13,6 +24,9 @@ export async function GET(req: NextRequest) {
     let reviews;
 
     if (all === 'true') {
+      if (!(await isAdmin())) {
+        return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 403 });
+      }
       // Admin: all reviews with user info populated
       reviews = await Review.find({})
         .populate('userId', 'name email mobile image')
@@ -20,8 +34,11 @@ export async function GET(req: NextRequest) {
         .lean();
     } else if (groceryId) {
       // Product page: reviews for one product
+      if (!mongoose.Types.ObjectId.isValid(groceryId)) {
+        return NextResponse.json({ success: true, reviews: [], total: 0 });
+      }
       reviews = await Review.find({ groceryId })
-        .populate('userId', 'name email image')
+        .populate('userId', 'name image')
         .sort({ createdAt: -1 })
         .lean();
     } else {
@@ -50,11 +67,20 @@ export async function POST(req: NextRequest) {
   try {
     await connectDB();
 
-    const { userId, groceryId, rating, comment } = await req.json();
+    const me = await sessionUser();
+    if (!me) {
+      return NextResponse.json({ success: false, message: 'Please login to write a review.' }, { status: 401 });
+    }
+    const userId = me._id;
 
-    if (!userId || !groceryId || !rating || !comment) {
+    const body = await req.json();
+    const groceryId = body.groceryId;
+    const rating = Math.round(Number(body.rating));
+    const comment = typeof body.comment === 'string' ? body.comment.trim().slice(0, 500) : '';
+
+    if (!groceryId || !mongoose.Types.ObjectId.isValid(groceryId) || !rating || !comment) {
       return NextResponse.json(
-        { success: false, message: 'userId, groceryId, rating, comment are required' },
+        { success: false, message: 'Please add a star rating and a comment.' },
         { status: 400 }
       );
     }
@@ -71,7 +97,7 @@ export async function POST(req: NextRequest) {
       { userId, groceryId },
       { rating, comment },
       { upsert: true, new: true, setDefaultsOnInsert: true }
-    ).populate('userId', 'name email image');
+    ).populate('userId', 'name image');
 
     return NextResponse.json(
       { success: true, review: JSON.parse(JSON.stringify(review)) },
@@ -91,11 +117,16 @@ export async function DELETE(req: NextRequest) {
     await connectDB();
 
     const id = new URL(req.url).searchParams.get('id');
-    if (!id) {
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
       return NextResponse.json({ success: false, message: 'Review ID required' }, { status: 400 });
     }
 
-    await Review.findByIdAndDelete(id);
+    // admins can delete any review; customers only their own
+    const me = await sessionUser();
+    if (!me) return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
+    const filter = me.role === 'admin' ? { _id: id } : { _id: id, userId: me._id };
+    const deleted = await Review.findOneAndDelete(filter);
+    if (!deleted) return NextResponse.json({ success: false, message: 'Review not found' }, { status: 404 });
     return NextResponse.json({ success: true, message: 'Review deleted' });
   } catch (error: any) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
