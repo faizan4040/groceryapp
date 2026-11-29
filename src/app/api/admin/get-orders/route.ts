@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { auth } from '@/auth'
+
 import connectDB from '@/lib/db'
 import Order from '@/models/order.model'
 import DeliveryAssignment from '@/models/deliveryAssignment.model'
 import User from '@/models/user.models'
 import emitEventHandler from '@/lib/emitEventHandler'
+import { isAdmin } from '@/lib/requireAdmin'
 
 export async function GET(req: NextRequest) {
   try {
@@ -12,12 +13,11 @@ export async function GET(req: NextRequest) {
 
     await connectDB()
 
-    // Check auth
-    const session = await auth()
-    if (!session?.user?.id) {
+    // admins only — this returns customers' addresses and phone numbers
+    if (!(await isAdmin())) {
       return NextResponse.json(
         { success: false, message: 'Unauthorized' },
-        { status: 401 }
+        { status: 403 }
       )
     }
 
@@ -43,6 +43,7 @@ export async function GET(req: NextRequest) {
         })
         .populate({
           path: 'userId',
+          model: User,
           select: 'name email mobile avatar',
         })
         .lean()
@@ -104,6 +105,7 @@ export async function GET(req: NextRequest) {
       })
       .populate({
         path: 'userId',
+          model: User,
         select: 'name email mobile',
       })
       .sort({ createdAt: -1 })
@@ -142,12 +144,11 @@ export async function PUT(req: NextRequest) {
 
     await connectDB()
 
-    // Check auth
-    const session = await auth()
-    if (!session?.user?.id) {
+    // admins only
+    if (!(await isAdmin())) {
       return NextResponse.json(
         { success: false, message: 'Unauthorized' },
-        { status: 401 }
+        { status: 403 }
       )
     }
 

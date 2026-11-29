@@ -7,6 +7,7 @@ export interface IOrderItem {
   unit:     string;
   quantity: number;
   image:    string;
+  variant?: string;  // pack label used for stock ('' = no pack sizes)
 }
 
 export interface IAddress {
@@ -27,7 +28,8 @@ export interface IOrder extends Document {
   address:       IAddress;
   paymentMethod: 'cod' | 'online';
   isPaid:        boolean;
-  status:        'pending' | 'confirmed' | 'shipped' | 'out for delivery' | 'delivered' | 'cancelled';
+  status:        'pending' | 'confirmed' | 'packed' | 'shipped' | 'out for delivery' | 'delivered' | 'cancelled';
+  statusHistory?: { status: string; at: Date; note?: string }[];
 
   assignmentDeliveryBoy?: mongoose.Types.ObjectId;
   assignment?: mongoose.Types.ObjectId
@@ -47,6 +49,7 @@ const OrderItemSchema = new Schema<IOrderItem>({
   unit:     { type: String, required: true },
   quantity: { type: Number, required: true },
   image:    { type: String, default: '' },
+  variant:  { type: String, default: '' },
 }, { _id: false });
 
 const AddressSchema = new Schema<IAddress>({
@@ -75,7 +78,7 @@ const OrderSchema = new Schema<IOrder>({
   isPaid:        { type: Boolean, default: false },
   status: {
     type:    String,
-    enum:    ['pending', 'confirmed', 'shipped', 'out for delivery', 'delivered', 'cancelled'],
+    enum:    ['pending', 'confirmed', 'packed', 'shipped', 'out for delivery', 'delivered', 'cancelled'],
     default: 'pending',
   },
 
@@ -93,9 +96,18 @@ const OrderSchema = new Schema<IOrder>({
   razorpayOrderId:   { type: String },
   razorpayPaymentId: { type: String },
   couponCode:        { type: String, default: null },
+  // when each step happened — drives the customer's order timeline
+  statusHistory:     { type: [{ status: String, at: Date, note: String, _id: false }], default: [] },
   discount:          { type: Number, default: 0 },
 
 }, { timestamps: true });
+
+// In development, hot reload keeps the old compiled model (with an outdated schema).
+// Drop it so changes like new status values take effect without restarting the server.
+if (process.env.NODE_ENV !== 'production' && models.Order) {
+  delete (mongoose.connection.models as Record<string, unknown>).Order;
+  delete (models as Record<string, unknown>).Order;
+}
 
 const Order = models.Order || model<IOrder>('Order', OrderSchema);
 export default Order;

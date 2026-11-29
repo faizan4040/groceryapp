@@ -1,218 +1,287 @@
 'use client'
 
-import UserOrderCard from '@/components/UserOrderCard'
-import { IOrder } from '@/models/order.model'
-import axios from 'axios'
-import { ArrowLeft, ShoppingBag } from 'lucide-react'
-import { useRouter } from 'next/navigation'
-import React, { useEffect, useState } from 'react'
-import { FiCheckCircle } from 'react-icons/fi'
-import { FaCartShopping } from "react-icons/fa6";
-import { GiConfirmed } from "react-icons/gi";
-import { FcShipped } from "react-icons/fc";
-import { FaRoute } from "react-icons/fa";
-import { CiDeliveryTruck } from "react-icons/ci";
-import deliveryBoy from "@/constants/animations/delivery-boy.json";
-import Lottie from 'lottie-react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
+import { AnimatePresence, motion } from 'motion/react'
+import toast from 'react-hot-toast'
+import { Check, ChevronDown, Clock, MapPin, Package, PackageCheck, RefreshCw, ShoppingBag, Truck, X, Home as HomeIcon, ClipboardCheck } from 'lucide-react'
+import Navbar from '@/components/Navbar'
+import { getSocket } from '@/lib/socket'
+import { ORDER_FLOW, STATUS_LABEL, STATUS_TEXT, stepIndex, type OrderStatus } from '@/lib/orderStatus'
 
+type OrderItem = { grocery: string; name: string; price: number; unit: string; quantity: number; image?: string }
+type Order = {
+  _id: string
+  userId: string
+  items: OrderItem[]
+  totalAmount: number
+  discount?: number
+  couponCode?: string | null
+  paymentMethod: 'cod' | 'online'
+  isPaid: boolean
+  status: OrderStatus
+  statusHistory?: { status: string; at: string }[]
+  address: { fullName: string; mobile: string; fullAddress: string; city?: string; pincode?: string }
+  createdAt: string
+}
 
-/* ─── STATUS STEPS ─── */
-const JOURNEY_STEPS = [
-  { key: 'pending', label: 'Placed', icon: <FaCartShopping /> },
-  { key: 'confirmed', label: 'Confirmed', icon: <GiConfirmed /> },
-  { key: 'shipped', label: 'Shipped', icon: <FcShipped /> },
-  { key: 'out for delivery', label: 'Out for Delivery', icon: <FaRoute /> },
-  { key: 'delivered', label: 'Delivered', icon: <CiDeliveryTruck /> },
-]
+const STEP_ICON = [ClipboardCheck, Check, Package, Truck, HomeIcon]
+const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`
+const when = (iso?: string) =>
+  iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : ''
 
+function stepTime(o: Order, step: OrderStatus) {
+  const h = o.statusHistory ?? []
+  const hit = [...h].reverse().find((x) => x.status === step || (step === 'packed' && x.status === 'shipped'))
+  if (hit) return hit.at
+  return step === 'pending' ? o.createdAt : undefined
+}
 
-/* ─── LIVE STATUS TRACKER ─── */
-  const OrderStatusTracker = ({ status }: { status: string }) => {
-  const isCancelled = status === 'cancelled'
-  const currentIdx = JOURNEY_STEPS.findIndex(s => s.key === status)
-
-
+/* ───────────── tracker ───────────── */
+function Tracker({ order }: { order: Order }) {
+  const cur = stepIndex(order.status)
+  if (order.status === 'cancelled') {
+    return (
+      <div className="flex items-center gap-3 rounded-2xl bg-[#FDECEA] p-4 text-[#B3261E]">
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#B3261E] text-white"><X size={18} /></span>
+        <div>
+          <p className="font-bold">Order cancelled</p>
+          <p className="text-sm opacity-80">{when(stepTime(order, 'cancelled'))} · If you paid online, the refund goes back to your account.</p>
+        </div>
+      </div>
+    )
+  }
   return (
-    <div className="w-full mt-4 px-2">
-      <style>{`
-        @keyframes blinkDot  { 0%,100%{opacity:1}  50%{opacity:.2}  }
-        @keyframes pulseRing { 0%{transform:scale(1);opacity:.5} 100%{transform:scale(2);opacity:0} }
-        @keyframes fillLine  { from{width:0%} to{width:100%} }
+    <div>
+      {/* horizontal on wide screens */}
+      <ol className="hidden grid-cols-5 sm:grid">
+        {ORDER_FLOW.map((s, i) => {
+          const Icon = STEP_ICON[i]
+          const done = i < cur, active = i === cur
+          return (
+            <li key={s} className="relative flex flex-col items-center text-center">
+              {i < ORDER_FLOW.length - 1 && (
+                <span className="absolute left-1/2 top-5 h-1 w-full -translate-y-1/2 rounded-full bg-[#EFE6D8]">
+                  <span className="block h-full rounded-full bg-[#E4553A] transition-all duration-700" style={{ width: i < cur ? '100%' : '0%' }} />
+                </span>
+              )}
+              <span className={`relative z-10 grid h-10 w-10 place-items-center rounded-full border-2 transition ${
+                active ? 'border-[#E4553A] bg-[#E4553A] text-white shadow-[0_0_0_6px_rgba(228,85,58,0.15)]'
+                  : done ? 'border-[#E4553A] bg-white text-[#E4553A]'
+                  : 'border-[#E8DCCB] bg-white text-neutral-300'
+              }`}>
+                {done ? <Check size={17} strokeWidth={3} /> : <Icon size={17} />}
+                {active && <span className="absolute inset-0 animate-ping rounded-full bg-[#E4553A]/25" />}
+              </span>
+              <span className={`mt-2 text-xs font-bold ${active ? 'text-[#E4553A]' : done ? 'text-neutral-800' : 'text-neutral-400'}`}>{STATUS_LABEL[s]}</span>
+              <span className="text-[11px] text-neutral-400">{i <= cur ? when(stepTime(order, s)) : ''}</span>
+            </li>
+          )
+        })}
+      </ol>
 
-        .live-blink { animation: blinkDot 1.2s infinite }
-        .pulse-ring { animation: pulseRing 1.5s infinite }
-        .fill-line  { animation: fillLine .6s ease forwards }
-      `}</style>
-
-      {isCancelled ? (
-        <div className="flex items-center justify-center py-4 text-red-500 font-semibold text-sm">
-           Order Cancelled
-        </div>
-      ) : (
-        <div className="flex items-center justify-between relative">
-
-          {JOURNEY_STEPS.map((step, idx) => {
-            const isCompleted = idx < currentIdx
-            const isActive = idx === currentIdx
-            const isLast = idx === JOURNEY_STEPS.length - 1
-
-            return (
-              <div key={step.key} className="flex-1 flex flex-col items-center relative">
-
-                {/* CONNECTOR LINE */}
-                {!isLast && (
-                  <div className="absolute top-4 left-1/2 w-full h-0.5 z-0">
-                    <div className="w-full h-full bg-gray-200 rounded-full"></div>
-
-                    {(isCompleted || isActive) && (
-                      <div
-                        className="absolute top-0 left-0 h-full bg-green-500 rounded-full fill-line"
-                        style={{
-                          width: isCompleted ? '100%' : '100%',
-                          animationDelay: `${idx * 0.15}s`,
-                        }}
-                      />
-                    )}
-                  </div>
-                )}
-
-                {/* STEP ICON */}
-                <div className="relative z-10">
-                  {isActive ? (
-                    <div className="relative flex items-center justify-center">
-                      <div className="absolute w-10 h-10 rounded-full bg-green-400 opacity-0 pulse-ring"></div>
-                      <div className="absolute w-10 h-10 rounded-full bg-green-400 opacity-0 pulse-ring" style={{ animationDelay: '0.6s' }}></div>
-
-                      <div className="w-9 h-9 rounded-full bg-linear-to-br from-green-400 to-green-600 text-white flex items-center justify-center text-sm shadow border-2 border-white">
-                        {step.icon}
-                      </div>
-
-                      {/* LIVE TAG */}
-                      <div className="absolute -top-6">
-                        <span className="text-[9px] bg-green-50 text-green-600 border border-green-200 px-2 py-0.5 rounded-full flex items-center gap-1 font-bold">
-                          <span className="w-1.5 h-1.5 bg-green-500 rounded-full live-blink"></span>
-                          LIVE
-                        </span>
-                      </div>
-                    </div>
-                  ) : isCompleted ? (
-                    <div className="w-9 h-9 rounded-full bg-linear-to-br from-green-400 to-green-600 flex items-center justify-center border-2 border-white shadow">
-                      <FiCheckCircle size={15} className="text-white" />
-                    </div>
-                  ) : (
-                    <div className="w-9 h-9 rounded-full bg-gray-100 border-2 border-gray-200 flex items-center justify-center text-sm opacity-40">
-                      {step.icon}
-                    </div>
-                  )}
-                </div>
-
-                {/* LABEL */}
-                <p className={`mt-2 text-[10px] font-semibold text-center ${
-                  isActive ? 'text-green-600'
-                    : isCompleted ? 'text-gray-600'
-                    : 'text-gray-300'
-                }`}>
-                  {step.label}
-                </p>
-
+      {/* vertical on phones */}
+      <ol className="space-y-0 sm:hidden">
+        {ORDER_FLOW.map((s, i) => {
+          const Icon = STEP_ICON[i]
+          const done = i < cur, active = i === cur
+          return (
+            <li key={s} className="relative flex gap-3 pb-4 last:pb-0">
+              {i < ORDER_FLOW.length - 1 && <span className={`absolute left-[17px] top-9 h-[calc(100%-28px)] w-0.5 ${i < cur ? 'bg-[#E4553A]' : 'bg-[#EFE6D8]'}`} />}
+              <span className={`relative z-10 grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 ${
+                active ? 'border-[#E4553A] bg-[#E4553A] text-white' : done ? 'border-[#E4553A] bg-white text-[#E4553A]' : 'border-[#E8DCCB] bg-white text-neutral-300'
+              }`}>{done ? <Check size={15} strokeWidth={3} /> : <Icon size={15} />}</span>
+              <div className="pt-1.5">
+                <p className={`text-sm font-bold ${active ? 'text-[#E4553A]' : done ? 'text-neutral-800' : 'text-neutral-400'}`}>{STATUS_LABEL[s]}</p>
+                {i <= cur && <p className="text-xs text-neutral-400">{when(stepTime(order, s))}</p>}
               </div>
-            )
-          })}
-        </div>
-      )}
+            </li>
+          )
+        })}
+      </ol>
+
+      <p className="mt-4 rounded-xl bg-[#FFF3EE] px-4 py-3 text-sm font-medium text-[#8A3215]">{STATUS_TEXT[order.status]}</p>
     </div>
   )
 }
 
-/* ─── MAIN COMPONENT ─── */
-const MyOrder = () => {
-  const router = useRouter()
-  const [orders, setOrders] = useState<IOrder[]>([])
-  const [loading, setLoading] = useState(true)
+/* ───────────── order card ───────────── */
+function OrderCard({ order, highlight }: { order: Order; highlight: boolean }) {
+  const [open, setOpen] = useState(false)
+  const count = order.items.reduce((n, i) => n + i.quantity, 0)
+  const subtotal = order.items.reduce((n, i) => n + i.price * i.quantity, 0)
+  const pill = order.status === 'delivered' ? 'bg-emerald-50 text-emerald-700'
+    : order.status === 'cancelled' ? 'bg-[#FDECEA] text-[#B3261E]'
+    : 'bg-[#FFF3EE] text-[#C9432A]'
+
+  return (
+    <motion.article
+      layout
+      initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
+      className={`overflow-hidden rounded-[22px] border bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition ${highlight ? 'border-[#E4553A] ring-4 ring-[#E4553A]/15' : 'border-[#EFE6D8]'}`}
+    >
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F3EBDF] px-5 py-4">
+        <div>
+          <p className="font-heading text-lg font-extrabold text-neutral-950">Order #{order._id.slice(-6).toUpperCase()}</p>
+          <p className="text-xs text-neutral-500">Placed {when(order.createdAt)} · {count} item{count === 1 ? '' : 's'}</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className={`rounded-full px-3 py-1 text-xs font-bold ${pill}`}>{STATUS_LABEL[order.status] ?? order.status}</span>
+          <span className="font-heading text-lg font-extrabold text-neutral-950">{inr(order.totalAmount)}</span>
+        </div>
+      </header>
+
+      <div className="px-5 py-5"><Tracker order={order} /></div>
+
+      {/* items preview */}
+      <div className="flex items-center gap-2 px-5 pb-4">
+        {order.items.slice(0, 5).map((it, i) => (
+          <span key={i} className="grid h-12 w-12 place-items-center overflow-hidden rounded-xl bg-[#F6F1EA]" title={it.name}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            {it.image ? <img src={it.image} alt="" className="h-full w-full object-contain p-1" /> : <Package size={18} className="text-neutral-400" />}
+          </span>
+        ))}
+        {order.items.length > 5 && <span className="text-xs font-semibold text-neutral-500">+{order.items.length - 5}</span>}
+        <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className="ml-auto inline-flex cursor-pointer items-center gap-1 text-sm font-semibold text-[#E4553A]">
+          {open ? 'Hide details' : 'View details'} <ChevronDown size={16} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
+        </button>
+      </div>
+
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
+            <div className="grid gap-5 border-t border-[#F3EBDF] bg-[#FDFAF5] px-5 py-5 md:grid-cols-[1.4fr_1fr]">
+              <ul className="space-y-3">
+                {order.items.map((it, i) => (
+                  <li key={i} className="flex items-center gap-3">
+                    <span className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-white">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      {it.image ? <img src={it.image} alt="" className="h-full w-full object-contain p-1" /> : <Package size={18} className="text-neutral-400" />}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <Link href={`/products/${it.grocery}`} className="block truncate text-sm font-semibold text-neutral-900 hover:text-[#E4553A]">{it.name}</Link>
+                      <span className="text-xs text-neutral-500">{it.unit} · Qty {it.quantity}</span>
+                    </span>
+                    <span className="text-sm font-semibold text-neutral-900">{inr(it.price * it.quantity)}</span>
+                  </li>
+                ))}
+              </ul>
+              <div className="space-y-4 text-sm">
+                <div className="space-y-1.5 rounded-xl bg-white p-4">
+                  <p className="flex justify-between text-neutral-600"><span>Items</span><span>{inr(subtotal)}</span></p>
+                  {!!order.discount && <p className="flex justify-between text-emerald-700"><span>Coupon {order.couponCode}</span><span>− {inr(order.discount)}</span></p>}
+                  <p className="flex justify-between border-t border-[#F3EBDF] pt-1.5 font-bold text-neutral-900"><span>Total</span><span>{inr(order.totalAmount)}</span></p>
+                  <p className="pt-1 text-xs text-neutral-500">{order.paymentMethod === 'cod' ? (order.isPaid ? 'Cash on delivery · paid' : 'Cash on delivery · pay at the door') : order.isPaid ? 'Paid online' : 'Online payment pending'}</p>
+                </div>
+                <div className="flex gap-2.5 rounded-xl bg-white p-4">
+                  <MapPin size={17} className="mt-0.5 shrink-0 text-[#E4553A]" />
+                  <p className="text-neutral-700"><b className="text-neutral-900">{order.address.fullName}</b> · {order.address.mobile}<br />{order.address.fullAddress}</p>
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.article>
+  )
+}
+
+/* ───────────── page ───────────── */
+export default function MyOrdersPage() {
+  const [orders, setOrders] = useState<Order[] | null>(null)
   const [error, setError] = useState('')
+  const [tab, setTab] = useState<'active' | 'past'>('active')
+  const [flash, setFlash] = useState<string | null>(null)
 
-  useEffect(() => {
-    const getMyOrders = async () => {
-      try {
-        setLoading(true)
-        const result = await axios.get('/api/auth/user/my-orders')
-        const data = result.data
-
-        if (Array.isArray(data)) setOrders(data)
-        else if (data && data._id) setOrders([data])
-        else setOrders([])
-      } catch (err: any) {
-        if (err?.response?.status === 400 || err?.response?.status === 404) {
-          setOrders([])
-        } else {
-          setError('Could not load your orders. Please try again.')
-        }
-      } finally {
-        setLoading(false)
-      }
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch('/api/auth/user/my-orders', { cache: 'no-store' })
+      if (res.status === 401) { setError('login'); setOrders([]); return }
+      const data = await res.json()
+      setOrders(Array.isArray(data) ? data : [])
+      setError('')
+    } catch {
+      setError('network')
     }
-    getMyOrders()
   }, [])
 
+  // first load + gentle refresh every 20s (works even without the live socket)
+  useEffect(() => {
+    load() // eslint-disable-line react-hooks/set-state-in-effect -- async fetch, state is set after it resolves
+    const id = setInterval(load, 20_000)
+    const onFocus = () => load()
+    window.addEventListener('focus', onFocus)
+    return () => { clearInterval(id); window.removeEventListener('focus', onFocus) }
+  }, [load])
+
+  // live updates: join this customer's socket room and refresh when the store moves an order
+  const userId = orders?.[0]?.userId
+  useEffect(() => {
+    if (!userId) return
+    let socket: ReturnType<typeof getSocket> | null = null
+    try { socket = getSocket() } catch { return }
+    const join = () => socket?.emit('identity', String(userId))
+    const onUpdate = (u: { orderId: string; status: OrderStatus }) => {
+      if (!u?.orderId) return
+      toast.success(`Order #${String(u.orderId).slice(-6).toUpperCase()}: ${STATUS_LABEL[u.status] ?? u.status}`, { icon: '📦' })
+      setFlash(String(u.orderId))
+      setTimeout(() => setFlash(null), 4000)
+      load()
+    }
+    if (socket.connected) join()
+    socket.on('connect', join)
+    socket.on('order-status-update', onUpdate)
+    return () => { socket?.off('connect', join); socket?.off('order-status-update', onUpdate) }
+  }, [userId, load])
+
+  const active = useMemo(() => (orders ?? []).filter((o) => o.status !== 'delivered' && o.status !== 'cancelled'), [orders])
+  const past = useMemo(() => (orders ?? []).filter((o) => o.status === 'delivered' || o.status === 'cancelled'), [orders])
+  const list = tab === 'active' ? active : past
+
   return (
-    <div className="bg-linear-to-b from-gray-50 to-white min-h-screen w-full">
-
-      {/* Header */}
-      <div className="fixed top-0 left-0 w-full bg-white/80 backdrop-blur-md shadow-sm border-b z-50">
-        <div className="max-w-3xl mx-auto flex items-center gap-4 px-4 py-3.5">
-          <button onClick={() => router.back()} className="p-2 bg-gray-100 rounded-full">
-            <ArrowLeft size={20} />
-          </button>
+    <div className="min-h-screen bg-[#FBF3E6]">
+      <Navbar />
+      <main className="mx-auto w-[94%] max-w-[920px] py-8 md:py-12">
+        <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h1 className="text-xl font-bold">My Orders</h1>
-            {!loading && orders.length > 0 && (
-              <p className="text-xs text-gray-400">{orders.length} orders</p>
-            )}
+            <h1 className="font-heading text-3xl font-extrabold tracking-tight text-neutral-950 md:text-4xl">My Orders</h1>
+            <p className="mt-1 text-sm text-neutral-500">Track every order from kitchen to your door — updates appear here live.</p>
           </div>
+          <button onClick={load} className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#E8DCCB] bg-white px-4 py-2 text-sm font-semibold text-neutral-700 hover:border-neutral-900">
+            <RefreshCw size={15} /> Refresh
+          </button>
         </div>
-      </div>
 
-      {/* Content */}
-      <div className="max-w-3xl mx-auto px-4 pt-24 pb-12">
-
-        {loading && <div className="flex items-center justify-center p-4">
-        <div className="relative w-24 h-24 md:w-32 md:h-32 rounded-full bg-blue-50/50 border-2 border-blue-100 flex items-center justify-center overflow-hidden shadow-sm">
-          <Lottie
-            animationData={deliveryBoy}
-            loop
-            className="w-16 h-16 md:w-20 md:h-20"
-          />
-          <div className="absolute inset-0 rounded-full border-t-2 border-blue-500 animate-spin opacity-30" />
+        <div className="mt-6 inline-flex rounded-full bg-white p-1 shadow-sm">
+          {([['active', `Active (${active.length})`], ['past', `Delivered & cancelled (${past.length})`]] as const).map(([k, label]) => (
+            <button key={k} onClick={() => setTab(k)} className={`cursor-pointer rounded-full px-4 py-2 text-sm font-semibold transition ${tab === k ? 'bg-neutral-950 text-white' : 'text-neutral-600 hover:text-neutral-900'}`}>{label}</button>
+          ))}
         </div>
-      </div>}
 
-        {!loading && error && <p className="text-red-500">{error}</p>}
+        <div className="mt-6 space-y-5">
+          {orders === null && Array.from({ length: 2 }, (_, i) => <div key={i} className="h-64 animate-pulse rounded-[22px] bg-white/70" />)}
 
-        {!loading && orders.length === 0 && (
-          <div className="text-center py-20">
-            <ShoppingBag size={40} />
-            <p>No Orders Found</p>
-          </div>
-        )}
+          {error === 'login' && (
+            <div className="rounded-[22px] bg-white p-10 text-center">
+              <p className="font-semibold text-neutral-800">Please log in to see your orders.</p>
+              <Link href="/login?callbackUrl=/user/my-orders" className="mt-4 inline-block rounded-full bg-[#E4553A] px-6 py-3 text-sm font-bold text-white">Log in</Link>
+            </div>
+          )}
+          {error === 'network' && <p className="rounded-xl bg-[#FDECEA] px-4 py-3 text-sm text-[#B3261E]">Couldn’t load your orders. Check your connection and tap Refresh.</p>}
 
-        {!loading && orders.length > 0 && (
-          <div className="space-y-5">
-            {orders.map((order) => (
-              <div key={String(order._id)} className="bg-white rounded-2xl p-4 shadow-sm">
+          {orders && !error && list.length === 0 && (
+            <div className="grid place-items-center gap-3 rounded-[22px] bg-white px-6 py-14 text-center">
+              {tab === 'active' ? <ShoppingBag size={34} className="text-[#E4553A]" /> : <PackageCheck size={34} className="text-neutral-300" />}
+              <p className="font-semibold text-neutral-800">{tab === 'active' ? 'No active orders right now.' : 'No past orders yet.'}</p>
+              <Link href="/#shop" className="rounded-full bg-[#E4553A] px-6 py-3 text-sm font-bold text-white">Shop masala</Link>
+            </div>
+          )}
 
-                {/* LIVE TRACKER ADDED HERE */}
-                <OrderStatusTracker status={order.status} />
+          {list.map((o) => <OrderCard key={o._id} order={o} highlight={flash === o._id} />)}
+        </div>
 
-                {/* Existing Card */}
-                <UserOrderCard order={order} />
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+        <p className="mt-8 flex items-center justify-center gap-1.5 text-xs text-neutral-400"><Clock size={13} /> This page refreshes automatically.</p>
+      </main>
     </div>
   )
 }
-
-export default MyOrder
-

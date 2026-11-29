@@ -2,6 +2,7 @@ import connectDB from "@/lib/db";
 import Order from "@/models/order.model";
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
+import { notifyNewOrder } from "@/lib/notifyAdmins";
 
 export async function POST(req: NextRequest) {
   try {
@@ -35,12 +36,25 @@ export async function POST(req: NextRequest) {
     }
 
     /* ── Mark order as paid ── */
-    await Order.findByIdAndUpdate(dbOrderId, {
-      isPaid:            true,
-      paymentStatus:     "paid",
-      razorpayPaymentId: razorpay_payment_id,
-      razorpaySignature: razorpay_signature,
-    });
+    // only the order this Razorpay payment was created for can be marked paid
+    const order = await Order.findOneAndUpdate(
+      { _id: dbOrderId, razorpayOrderId: razorpay_order_id },
+      {
+        isPaid:            true,
+        paymentStatus:     "paid",
+        razorpayPaymentId: razorpay_payment_id,
+        razorpaySignature: razorpay_signature,
+      },
+      { new: true },
+    );
+    if (!order) {
+      return NextResponse.json(
+        { success: false, message: "Order not found for this payment" },
+        { status: 404 }
+      );
+    }
+
+    await notifyNewOrder(order);
 
     return NextResponse.json({
       success: true,

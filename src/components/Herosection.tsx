@@ -221,13 +221,19 @@ export default function HomeHero({ products = [], banner = DEFAULT_BANNER, activ
 
               {/* ── visual ── */}
               <div className="relative h-[250px] sm:h-auto sm:flex-1">
-                <div data-depth="0.5" className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
-                  <div data-blob className="h-[240px] w-[240px] sm:h-[420px] sm:w-[420px] lg:h-[480px] lg:w-[480px] rounded-full bg-white/25 ring-1 ring-white/40 backdrop-blur-[2px]" />
+                {/* Centring lives on the outer wrappers; the parallax (GSAP x/y) only moves the
+                    inner [data-depth] element, so it can never cancel the centring. */}
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                  <div data-depth="0.5">
+                    <div data-blob className="h-[220px] w-[220px] sm:h-[400px] sm:w-[400px] lg:h-[460px] lg:w-[460px] rounded-full bg-white/25 ring-1 ring-white/40 backdrop-blur-[2px]" />
+                  </div>
                 </div>
 
-                <div data-depth="1" className="absolute left-1/2 top-1/2 w-[62%] sm:w-[68%] max-w-[460px] -translate-x-1/2 -translate-y-1/2">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img data-hero-img src={s.hero} alt="" className="h-auto w-full drop-shadow-[0_28px_28px_rgba(0,0,0,0.38)]" />
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-4 py-6 sm:px-10 sm:py-12">
+                  <div data-depth="1" className="flex h-full w-[70%] max-w-[440px] items-center justify-center sm:w-[64%]">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img data-hero-img src={s.hero} alt="" className="max-h-full w-auto max-w-full object-contain drop-shadow-[0_28px_28px_rgba(0,0,0,0.38)]" />
+                  </div>
                 </div>
 
                 {s.floats.map((f, k) => (

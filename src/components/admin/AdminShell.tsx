@@ -8,6 +8,8 @@ import { AnimatePresence, motion } from 'motion/react'
 import { Bell, ChevronDown, LogOut, Menu, Search, Store, X, ArrowRight, PackageSearch } from 'lucide-react'
 import { adminSidebarMenu } from '@/lib/adminSidebarMenu'
 import { BRAND } from '@/components/BrandLogo'
+import OrderAlerts, { NEW_ORDER_EVENT } from '@/components/admin/OrderAlerts'
+import type { NewOrderAlert } from '@/lib/notifyAdmins'
 
 export type AdminUser = { name: string; email: string; image?: string | null }
 
@@ -256,7 +258,24 @@ function Notifications() {
     }
     load()
     const id = setInterval(load, 30_000)
-    return () => { alive = false; clearInterval(id) }
+
+    // instant: a new order arrived over the socket
+    const onNew = (e: Event) => {
+      const a = (e as CustomEvent<NewOrderAlert>).detail
+      setItems((prev) => [
+        {
+          id: `o-${a.orderId}`,
+          msg: `New order #${a.code} — ₹${Math.round(a.total).toLocaleString('en-IN')} (${a.payment === 'cod' ? 'COD' : 'paid online'})`,
+          time: a.createdAt,
+          tone: 'green' as const,
+          href: '/admin/manage-orders',
+          recent: true,
+        },
+        ...(prev ?? []).filter((n) => n.id !== `o-${a.orderId}`),
+      ].slice(0, 8))
+    }
+    window.addEventListener(NEW_ORDER_EVENT, onNew)
+    return () => { alive = false; clearInterval(id); window.removeEventListener(NEW_ORDER_EVENT, onNew) }
   }, [])
 
   const unread = (items ?? []).filter((n) => n.recent && new Date(n.time).getTime() > seenAt).length
@@ -405,6 +424,7 @@ export default function AdminShell({ user, children }: { user: AdminUser; childr
             <GlobalSearch />
           </div>
           <div className="ml-auto flex items-center gap-1 md:ml-0 md:gap-2">
+            <OrderAlerts />
             <Notifications />
             <span className="mx-1 hidden h-7 w-px bg-neutral-200 md:block" />
             <ProfileMenu user={user} />

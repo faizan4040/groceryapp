@@ -393,6 +393,26 @@ const DeliveryBoyDashboard = () => {
     }
   }
 
+  // the partner hands the order over → order becomes "Delivered" for the customer and admin
+  const handleDelivered = async (assignmentId: string) => {
+    if (loadingId) return
+    if (!window.confirm('Mark this order as delivered? Only do this after handing it to the customer.')) return
+    try {
+      setLoadingId(assignmentId)
+      setError(null)
+      const res = await axios.post(`/api/delivery/complete/${assignmentId}`)
+      if (res.data.success) {
+        setAssignments((prev) => prev.filter((a) => a._id !== assignmentId))
+      } else {
+        setError(res.data.message || 'Could not mark as delivered')
+      }
+    } catch (err: any) {
+      setError(err?.response?.data?.message || err?.message || 'Could not mark as delivered')
+    } finally {
+      setLoadingId(null)
+    }
+  }
+
   //  KEY FIX: same pattern for reject
   const handleReject = async (assignmentId: string) => {
     if (loadingId) return
@@ -726,6 +746,16 @@ const DeliveryBoyDashboard = () => {
                       >
                         <FiMessageSquare size={13} />
                         WhatsApp
+                      </button>
+                    </div>
+                    <div className="px-4 pb-4">
+                      <button
+                        onClick={() => handleDelivered(a._id)}
+                        disabled={loadingId === a._id}
+                        className="w-full flex items-center justify-center gap-2 py-3 bg-[#E4553A] hover:bg-[#C9432A] text-white text-sm font-bold rounded-xl transition-colors active:scale-95 disabled:opacity-60"
+                      >
+                        {loadingId === a._id ? <FiLoader size={14} className="animate-spin" /> : <FiCheckCircle size={14} />}
+                        {a.order.paymentMethod === 'cod' ? `Delivered & cash collected (₹${a.order.totalAmount.toFixed(0)})` : 'Mark as delivered'}
                       </button>
                     </div>
                   </article>

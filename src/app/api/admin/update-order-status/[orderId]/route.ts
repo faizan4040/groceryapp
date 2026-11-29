@@ -5,12 +5,16 @@ import Order from "@/models/order.model";
 import User from "@/models/user.models";
 
 import { NextRequest, NextResponse } from "next/server";
+import { isAdmin } from "@/lib/requireAdmin";
 
 export async function POST(
   req: NextRequest,
   { params }: { params: { orderId: string } }
 ) {
   try {
+    if (!(await isAdmin())) {
+      return NextResponse.json({ message: "Unauthorized" }, { status: 403 });
+    }
     await connectDB();
 
     const { orderId } = params;

@@ -1,5 +1,7 @@
 "use client"
 
+import Link from "next/link"
+
 import { useEffect, useState } from "react"
 import { Star, Search, Trash2, Loader2, CheckCircle2, AlertCircle, ShoppingBasket, SlidersHorizontal, Pencil, X, Check, ChevronLeft, ChevronRight } from "lucide-react"
 import axios from "axios"
@@ -405,7 +407,16 @@ export default function ViewGrocery() {
                       </>
                     ) : (
                       <>
+                        <Link
+                          href={`/admin/grocery/edit/${item._id}`}
+                          title="Edit everything — pack sizes, prices, stock, photos & videos"
+                          className="h-7 px-2.5 rounded-lg flex items-center gap-1 text-[11px] font-bold
+                            bg-orange-50 text-orange-600 hover:bg-orange-500 hover:text-white transition-all duration-150"
+                        >
+                          <Pencil className="w-3 h-3" /> Edit
+                        </Link>
                         <button
+                          title="Quick edit (name, category, price, stock)"
                           onClick={() => startEdit(item)}
                           className="w-7 h-7 rounded-lg flex items-center justify-center
                             text-gray-300 hover:bg-blue-50 hover:text-blue-400

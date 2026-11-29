@@ -21,10 +21,11 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       async authorize(credentials) {
         await connectDB();
 
-        const email = credentials?.email as string;
+        const email = String(credentials?.email ?? "").trim();
         const password = credentials?.password as string;
 
-        const user = await User.findOne({ email });
+        // new accounts are stored lower-case; older ones may not be
+        const user = await User.findOne({ email: { $in: [email, email.toLowerCase()] } });
 
         if (!user) throw new Error("User does not exist");
 

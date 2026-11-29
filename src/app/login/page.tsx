@@ -1,212 +1,85 @@
 "use client";
 
 import React, { useState } from "react";
-import { motion } from "motion/react";
-import {
-  Leaf,
-  Mail,
-  Lock,
-  Eye,
-  EyeOff,
-  ArrowLeft,
-} from "lucide-react";
-import Image from "next/image";
 import Link from "next/link";
-import toast from "react-hot-toast";
-import { IMAGES } from "../../../routes/AllImages";
 import { useRouter } from "next/navigation";
-import { signIn, getSession } from "next-auth/react";  
+import { signIn } from "next-auth/react";
+import toast from "react-hot-toast";
+import { Eye, EyeOff, Lock, Mail } from "lucide-react";
+import AuthShell, { AuthButton, AuthField, GoogleIcon, OrDivider, authInput } from "@/components/auth/AuthShell";
 
-type propType = {
-  nextStep: (s: number) => void;
+/** where to go after login: ?callbackUrl=/something (same-site paths only) */
+const nextPath = () => {
+  const cb = new URLSearchParams(window.location.search).get("callbackUrl") || "/";
+  return cb.startsWith("/") && !cb.startsWith("//") ? cb : "/";
 };
 
-// role → dashboard path map
-const dashboardMap: Record<string, string> = {
-  admin:       "/",
-  deliveryBoy: "/delivery",
-  user:        "/",
-};
-
-const Login = ({ nextStep }: propType) => {
-
+export default function LoginPage() {
   const router = useRouter();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [show, setShow] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [error, setError] = useState("");
 
-  const [email, setEmail]             = useState("");
-  const [password, setPassword]       = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [loading, setLoading]         = useState(false);
-
-  const handleLogin = async (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError("");
+    if (!email.trim() || !password) { setError("Please enter your email and password."); return; }
 
-    if (!email || !password) {
-      toast.error("Please fill all fields");
-      return;
-    }
-
+    setLoading(true);
     try {
-      setLoading(true);
-
-      
-      const result = await signIn("credentials", {
-        email,
-        password,
-        redirect: false,   
-      });
-
-      
-      if (result?.error) {
-        toast.error("Invalid email or password");
+      const res = await signIn("credentials", { email: email.trim(), password, redirect: false });
+      if (!res || res.error) {
+        setError("Incorrect email or password. If you signed up with Google, use “Continue with Google”.");
         return;
       }
-
-      toast.success("Login successful");
-
-      const session = await getSession();
-      const role    = session?.user?.role;
-
-     
-      router.replace("/");
-
-      setEmail("");
-      setPassword("");
-
-    } catch (error: any) {
-      console.log(error);
-      toast.error("Login failed");
-
+      toast.success("Welcome back!");
+      router.replace(nextPath());
+      router.refresh();
+    } catch {
+      setError("Something went wrong. Please try again.");
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="flex items-center justify-center min-h-screen w-full px-4 sm:px-6 lg:px-8 py-10 bg-linear-to-br from-green-50 via-white to-green-100 relative">
-
-     
-      <div
-        onClick={() => router.back()}
-        className="absolute top-5 left-4 sm:left-6 flex items-center gap-2 text-green-700 hover:text-green-800 transition cursor-pointer"
+    <AuthShell title="Welcome back" subtitle={<>Log in to track orders, save addresses and check out faster.</>}>
+      <button
+        type="button"
+        onClick={() => { setGoogleLoading(true); signIn("google", { callbackUrl: nextPath() }); }}
+        disabled={googleLoading}
+        className="flex h-[52px] w-full cursor-pointer items-center justify-center gap-3 rounded-xl border border-[#E8DCCB] bg-white text-[15px] font-semibold text-neutral-800 transition hover:border-neutral-900 disabled:opacity-60"
       >
-        <ArrowLeft size={20} />
-        <span className="text-sm sm:text-base">Back</span>
-      </div>
+        {googleLoading ? <span className="h-5 w-5 animate-spin rounded-full border-2 border-neutral-400 border-t-transparent" /> : <GoogleIcon />}
+        Continue with Google
+      </button>
 
-      <div className="w-full max-w-md">
+      <div className="my-6"><OrDivider /></div>
 
-        <motion.h1
-          initial={{ y: 10, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          transition={{ duration: 0.6 }}
-          className="text-3xl sm:text-4xl font-extrabold text-green-700 text-center mb-2"
-        >
-          Welcome Back
-        </motion.h1>
+      <form onSubmit={submit} className="space-y-4" noValidate>
+        <AuthField icon={Mail} label="Email">
+          <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" className={authInput} />
+        </AuthField>
 
-        <p className="text-gray-600 text-center mb-8 flex items-center justify-center gap-1">
-          Login to FreshCart
-          <Leaf className="w-5 h-5 text-green-400" />
-        </p>
+        <AuthField icon={Lock} label="Password">
+          <input type={show ? "text" : "password"} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Your password" className={`${authInput} pr-12`} />
+          <button type="button" onClick={() => setShow((s) => !s)} aria-label={show ? "Hide password" : "Show password"} className="absolute right-3 top-1/2 grid h-8 w-8 -translate-y-1/2 cursor-pointer place-items-center rounded-lg text-neutral-400 hover:text-neutral-700">
+            {show ? <EyeOff size={18} /> : <Eye size={18} />}
+          </button>
+        </AuthField>
 
-    
-        <motion.form
-          onSubmit={handleLogin}
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6 }}
-          className="flex flex-col gap-5 bg-white p-8 rounded-2xl shadow-lg border border-gray-100"
-        >
+        {error && <p role="alert" className="rounded-xl bg-[#FDECEA] px-4 py-3 text-sm font-medium text-[#B3261E]">{error}</p>}
 
-        
-          <div className="relative">
-            <Mail className="absolute left-3 top-3.5 w-5 text-gray-400" />
-            <input
-              type="email"
-              placeholder="Email Address"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full border border-gray-200 rounded-xl py-3 pl-10 pr-4 text-gray-800 focus:ring-2 focus:ring-green-500 focus:outline-none"
-            />
-          </div>
+        <AuthButton type="submit" loading={loading}>{loading ? "Logging in…" : "Log in"}</AuthButton>
+      </form>
 
-        
-          <div className="relative">
-            <Lock className="absolute left-3 top-3.5 w-5 text-gray-400" />
-            <input
-              type={showPassword ? "text" : "password"}
-              placeholder="Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full border border-gray-200 rounded-xl py-3 pl-10 pr-10 text-gray-800 focus:ring-2 focus:ring-green-500 focus:outline-none"
-            />
-            <div
-              onClick={() => setShowPassword(!showPassword)}
-              className="absolute right-3 top-3.5 cursor-pointer text-gray-400"
-            >
-              {showPassword ? <EyeOff size={20} /> : <Eye size={20} />}
-            </div>
-          </div>
-
-          
-          <motion.button
-            whileHover={{ scale: 1.03 }}
-            whileTap={{ scale: 0.97 }}
-            disabled={loading}
-            type="submit"
-            className="bg-green-600 text-white py-3 rounded-xl font-semibold shadow-md hover:bg-green-700 transition flex items-center justify-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed"
-          >
-            {loading ? (
-              <>
-                <span className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
-                Logging in...
-              </>
-            ) : (
-              "Login"
-            )}
-          </motion.button>
-
-         
-          <div className="flex items-center gap-3 my-2">
-            <div className="flex-1 h-px bg-gray-200"></div>
-            <span className="text-sm text-gray-400">or</span>
-            <div className="flex-1 h-px bg-gray-200"></div>
-          </div>
-
-          {/* Google Login */}
-          {/* FIX 4: added callbackUrl so Google login also redirects by role */}
-          {/* middleware handles the role-based redirect after Google OAuth */}
-          <motion.button
-            whileHover={{ scale: 1.03 }}
-            whileTap={{ scale: 0.97 }}
-            type="button"
-            onClick={() => signIn("google", {callbackUrl:"/" })}
-            className="flex items-center justify-center gap-3 border border-gray-200 py-3 rounded-xl text-gray-700 hover:bg-gray-50 transition"
-          >
-            <Image
-              src={IMAGES.Google}
-              alt="google"
-              width={40}
-              height={40}
-            />
-            Continue with Google
-          </motion.button>
-
-
-          <p className="text-center text-sm text-gray-600">
-            Don't have an account?{" "}
-            <Link
-              href="/register"
-              className="text-green-600 font-semibold hover:underline"
-            >
-              Create account
-            </Link>
-          </p>
-
-        </motion.form>
-      </div>
-    </div>
+      <p className="mt-8 text-center text-[15px] text-neutral-600">
+        New to LazzatBits?{" "}
+        <Link href="/register" className="font-bold text-[#E4553A] hover:underline">Create an account</Link>
+      </p>
+    </AuthShell>
   );
-};
-
-export default Login;
+}

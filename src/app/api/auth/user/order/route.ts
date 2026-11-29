@@ -4,24 +4,27 @@ import User from "@/models/user.models";
 import { NextRequest, NextResponse } from "next/server";
 import mongoose from "mongoose";
 import Razorpay from "razorpay";
-import emitEventHandler from "@/lib/emitEventHandler";
 import { evaluateCoupon, redeemCoupon } from "@/lib/coupons";
+import { notifyNewOrder } from "@/lib/notifyAdmins";
+import { auth } from "@/auth";
+import { deliveryFor, priceItems, releaseStock, reserveStock } from "@/lib/orderPricing";
 
 export async function POST(req: NextRequest) {
   try {
     await connectDB();
 
     const body = await req.json();
-    console.log(" ORDER PAYLOAD:", body);
 
-    const { userId, items, paymentMethod, totalAmount, address } = body;
+    const { items, paymentMethod, totalAmount, address } = body;
 
     /* ───────────────────────── VALIDATION ───────────────────────── */
 
-    if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
+    // the customer is whoever is logged in — never a userId sent by the browser
+    const session = await auth();
+    if (!session?.user?.email) {
       return NextResponse.json(
-        { success: false, message: "Invalid userId" },
-        { status: 400 }
+        { success: false, message: "Please login to place your order." },
+        { status: 401 }
       );
     }
 
@@ -39,12 +42,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!totalAmount || isNaN(Number(totalAmount))) {
-      return NextResponse.json(
-        { success: false, message: "Invalid totalAmount" },
-        { status: 400 }
-      );
-    }
 
     if (!address?.fullName || !address?.mobile || !address?.fullAddress) {
       return NextResponse.json(
@@ -55,7 +52,7 @@ export async function POST(req: NextRequest) {
 
     /* ───────────────────────── USER CHECK ───────────────────────── */
 
-    const user = await User.findById(userId);
+    const user = await User.findOne({ email: session.user.email });
     if (!user) {
       return NextResponse.json(
         { success: false, message: "User not found" },
@@ -63,28 +60,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    /* ───────────────────────── VALIDATE ITEMS ───────────────────────── */
+    /* ───────────────────────── PRICES (from the database) ───────────────────────── */
 
-    const validatedItems = items.map((item: any, i: number) => {
-      if (!item.grocery || !mongoose.Types.ObjectId.isValid(item.grocery)) {
-        throw new Error(`Invalid grocery id at index ${i}`);
-      }
+    const userId = String(user._id);
 
-      return {
-        grocery: new mongoose.Types.ObjectId(item.grocery),
-        name: item.name || "Item",
-        price: Number(item.price) || 0,
-        quantity: Number(item.quantity) || 1,
-        unit: item.unit || "unit",
-        image: item.image || "",
-      };
-    });
-
-    const parsedTotal = Number(totalAmount);
+    const priced = await priceItems(items);
+    if (!priced.ok) {
+      return NextResponse.json({ success: false, message: priced.message }, { status: priced.status });
+    }
+    const validatedItems = priced.items;
+    const subtotal = priced.subtotal;
 
     /* ───────────────────────── COUPON (re-checked on the server) ───────────────────────── */
 
-    const subtotal = validatedItems.reduce((sum: number, i: { price: number; quantity: number }) => sum + i.price * i.quantity, 0);
     let appliedCoupon: string | null = null;
     let discount = 0;
 
@@ -97,16 +85,36 @@ export async function POST(req: NextRequest) {
       discount = result.discountAmount;
     }
 
-    // the total can never be lower than items minus the real coupon discount
-    if (parsedTotal < subtotal - discount - 0.5) {
-      return NextResponse.json({ success: false, message: "Order total does not match. Please refresh and try again." }, { status: 400 });
+    // the amount actually charged is always the server's own total
+    const parsedTotal = Math.round((subtotal - discount + deliveryFor(subtotal)) * 100) / 100;
+
+    // if the cart showed a different total (price changed since it was added), ask the customer to review
+    const clientTotal = Number(totalAmount);
+    if (Number.isFinite(clientTotal) && Math.abs(clientTotal - parsedTotal) > 1) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: `Prices in your cart have changed. Your new total is ₹${parsedTotal.toLocaleString("en-IN")} — please review your cart and place the order again.`,
+          total: parsedTotal,
+        },
+        { status: 409 }
+      );
+    }
+
+    /* ───────────────────────── STOCK (reserved atomically) ───────────────────────── */
+
+    const reserved = await reserveStock(validatedItems);
+    if (!reserved.ok) {
+      return NextResponse.json({ success: false, message: reserved.message }, { status: reserved.status });
     }
 
     // count the coupon use (atomic — fails if someone just used the last one)
     if (appliedCoupon && !(await redeemCoupon(appliedCoupon))) {
+      await releaseStock(validatedItems);
       return NextResponse.json({ success: false, message: "Coupon: this coupon is no longer available" }, { status: 400 });
     }
 
+  try {
     /* ───────────────────────── COD FLOW ───────────────────────── */
 
     if (paymentMethod === "cod") {
@@ -119,9 +127,10 @@ export async function POST(req: NextRequest) {
         isPaid: false,
         couponCode: appliedCoupon,
         discount,
+        statusHistory: [{ status: "pending", at: new Date() }],
       });
 
-      await emitEventHandler("new-order", order);
+      await notifyNewOrder(order);
 
       console.log("COD ORDER CREATED:", order._id);
 
@@ -136,8 +145,9 @@ export async function POST(req: NextRequest) {
     /* ───────────────────────── RAZORPAY FLOW ───────────────────────── */
 
     if (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET) {
+      await releaseStock(validatedItems);
       return NextResponse.json(
-        { success: false, message: "Razorpay not configured" },
+        { success: false, message: "Online payment is not available right now — please choose Cash on Delivery" },
         { status: 500 }
       );
     }
@@ -163,6 +173,7 @@ export async function POST(req: NextRequest) {
     isPaid: false,
     couponCode: appliedCoupon,
     discount,
+    statusHistory: [{ status: "pending", at: new Date() }],
   });
 
     console.log(" ONLINE ORDER CREATED:", order._id);
@@ -176,6 +187,12 @@ export async function POST(req: NextRequest) {
       currency: razorpayOrder.currency,
       key: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID,
     });
+
+  } catch (err) {
+    // creating the order failed after stock was taken — put it back
+    await releaseStock(validatedItems);
+    throw err;
+  }
 
   } catch (error: any) {
     console.error(" ORDER ERROR:", error.message);

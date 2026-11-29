@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/auth"
 import connectDB from "@/lib/db"
 import Order from "@/models/order.model"
 import DeliveryAssignment from "@/models/deliveryAssignment.model"
 import User from "@/models/user.models"
 import emitEventHandler from "@/lib/emitEventHandler"
+import { isAdmin } from "@/lib/requireAdmin"
+import { canMove, STATUS_LABEL, type OrderStatus } from "@/lib/orderStatus"
+import { releaseStock } from "@/lib/orderPricing"
 
 export async function PUT(req: NextRequest) {
   try {
@@ -12,11 +14,11 @@ export async function PUT(req: NextRequest) {
 
     await connectDB()
 
-    const session = await auth()
-    if (!session?.user?.id) {
+    // only admins can change orders
+    if (!(await isAdmin())) {
       return NextResponse.json(
         { success: false, message: "Unauthorized" },
-        { status: 401 }
+        { status: 403 }
       )
     }
 
@@ -39,9 +41,22 @@ export async function PUT(req: NextRequest) {
       )
     }
 
-    // Update fields
-    if (status !== undefined) order.status = status
-    if (isPaid !== undefined) order.isPaid = isPaid
+    // Update fields — status may only move forward (or be cancelled)
+    const prevStatus = order.status
+    const statusChanged = status !== undefined && status !== prevStatus
+    if (statusChanged) {
+      if (!canMove(prevStatus, status)) {
+        return NextResponse.json(
+          { success: false, message: `Can't change an order from "${STATUS_LABEL[prevStatus as OrderStatus] ?? prevStatus}" to "${STATUS_LABEL[status as OrderStatus] ?? status}"` },
+          { status: 400 }
+        )
+      }
+      order.status = status
+      order.statusHistory = [...(order.statusHistory ?? []), { status, at: new Date() }]
+      // cash on delivery is collected at the door
+      if (status === "delivered" && order.paymentMethod === "cod") order.isPaid = true
+    }
+    if (isPaid !== undefined && typeof isPaid === "boolean") order.isPaid = isPaid
 
     // BROADCAST LOGIC (FIXED FOR MULTIPLE ORDERS)
     if (status === "out for delivery" && !order.assignment) {
@@ -122,10 +137,16 @@ export async function PUT(req: NextRequest) {
     console.log(" Order updated")
 
     //  Emit order update
-    await emitEventHandler("order-status-update", {
-      orderId: order._id,
-      status: order.status,
-    })
+    // cancelled → the packs go back on the shelf
+    if (statusChanged && status === "cancelled") {
+      await releaseStock(order.items.map((i: { grocery: unknown; quantity: number; variant?: string }) => ({ grocery: i.grocery, quantity: i.quantity, variant: i.variant || "" })))
+    }
+
+    if (statusChanged) {
+      const update = { orderId: String(order._id), status: order.status, at: new Date().toISOString() }
+      await emitEventHandler("order-status-update", update, String(order.userId)) // the customer
+      await emitEventHandler("order-status-update", update, "admins")            // other admin screens
+    }
 
     return NextResponse.json({
       success: true,
