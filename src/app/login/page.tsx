@@ -71,6 +71,10 @@ export default function LoginPage() {
           </button>
         </AuthField>
 
+        <div className="-mt-1 text-right">
+          <Link href="/forgot-password" className="text-sm font-semibold text-[#E4553A] hover:underline">Forgot password?</Link>
+        </div>
+
         {error && <p role="alert" className="rounded-xl bg-[#FDECEA] px-4 py-3 text-sm font-medium text-[#B3261E]">{error}</p>}
 
         <AuthButton type="submit" loading={loading}>{loading ? "Logging in…" : "Log in"}</AuthButton>
