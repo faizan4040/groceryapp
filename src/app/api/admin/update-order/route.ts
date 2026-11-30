@@ -60,7 +60,7 @@ export async function PUT(req: NextRequest) {
     if (isPaid !== undefined && typeof isPaid === "boolean") order.isPaid = isPaid
 
     // BROADCAST LOGIC (FIXED FOR MULTIPLE ORDERS)
-    if (status === "out for delivery" && !order.assignment) {
+    if (status === "out for delivery" && !order.assignment && !order.shipment) { // courier orders don't go to our riders
       console.log(" Broadcasting order...")
 
       const { latitude, longitude } = order.address || {}

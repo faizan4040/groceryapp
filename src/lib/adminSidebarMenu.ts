@@ -90,11 +90,11 @@ export const adminSidebarMenu = [
     icon:  MdDeliveryDining,
     submenu: [
       {
-        title: "Manage Delivery",
+        title: "Delivery Partners",
         url: ADMIN_DELIVERY_SHOW,
       },
       {
-        title: "Assign Orders",
+        title: "Ship Orders",
         url: ADMIN_ASSIGNORDERS,
       },
       {

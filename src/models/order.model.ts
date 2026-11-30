@@ -47,6 +47,8 @@ export interface IOrder extends Document {
   refundedAmount?: number;
   refundStatus?: 'none' | 'partial' | 'full';
   returnStatus?: string | null; // latest return request status
+  shipment?: mongoose.Types.ObjectId | null; // current courier shipment
+  courier?: { partner?: string; courierName?: string; awb?: string; trackingUrl?: string; status?: string } | null;
   createdAt?:    Date;
   updatedAt?:    Date;
 }
@@ -119,6 +121,16 @@ const OrderSchema = new Schema<IOrder>({
   refundedAmount:    { type: Number, default: 0 },
   refundStatus:      { type: String, enum: ['none', 'partial', 'full'], default: 'none' },
   returnStatus:      { type: String, default: null },
+
+  // third-party delivery (Shiprocket / any courier) — summary for lists and the customer
+  shipment:          { type: mongoose.Schema.Types.ObjectId, ref: 'Shipment', default: null },
+  courier: {
+    partner:     String,
+    courierName: String,
+    awb:         String,
+    trackingUrl: String,
+    status:      String,
+  },
 
 }, { timestamps: true });
 

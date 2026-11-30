@@ -21,6 +21,7 @@ type Order = {
   deliveryFee?: number
   refundedAmount?: number
   returnStatus?: string | null
+  courier?: { partner?: string; courierName?: string; awb?: string; trackingUrl?: string; status?: string } | null
   couponCode?: string | null
   paymentMethod: 'cod' | 'online'
   isPaid: boolean
@@ -160,6 +161,16 @@ function OrderCard({ order, highlight, returnsData, onReturned }: { order: Order
       </header>
 
       <div className="px-5 py-5"><Tracker order={order} /></div>
+
+      {order.courier?.awb && order.status !== 'cancelled' && (
+        <div className="mx-5 mb-4 flex flex-wrap items-center gap-2 rounded-xl bg-[#FDFAF5] px-4 py-3 text-sm">
+          <Truck size={16} className="text-[#E4553A]" />
+          <span className="text-neutral-700">
+            {order.courier.courierName || order.courier.partner} · <span className="font-mono font-semibold text-neutral-900">{order.courier.awb}</span>
+          </span>
+          <Link href={`/track/${order._id}`} className="ml-auto font-bold text-[#E4553A] hover:underline">Track parcel →</Link>
+        </div>
+      )}
 
       {/* items preview */}
       <div className="flex items-center gap-2 px-5 pb-4">

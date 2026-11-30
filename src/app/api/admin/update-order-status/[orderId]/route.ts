@@ -50,7 +50,7 @@ export async function POST(
     let deliveryBoysPayload: any[] = [];
 
     // Bug 1 Fixed: was "out of delivery" — correct value is "out for delivery"
-    if (status === "out for delivery" && !order.assignment) {
+    if (status === "out for delivery" && !order.assignment && !order.shipment) {
       const { latitude, longitude } = order.address;
 
       const nearByDeliveryBoys = await User.find({
