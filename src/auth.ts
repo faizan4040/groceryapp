@@ -102,6 +102,29 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         if (session?.mobile) token.mobile = session.mobile;
       }
 
+      // Keep role/mobile in sync with the database, so a role changed in the DB
+      // (e.g. promoting a user to admin, or deleting an account) takes effect
+      // without having to log out and back in.
+      if (token.email) {
+        try {
+          await connectDB();
+          const email = String(token.email);
+          const dbUser = await User.findOne(
+            { email: { $in: [email, email.toLowerCase()] } },
+            "role mobile"
+          ).lean<{ _id: unknown; role?: string | null; mobile?: string | null }>();
+          if (dbUser) {
+            token.id = String(dbUser._id);
+            token.role = dbUser.role ?? null;
+            token.mobile = dbUser.mobile ?? null;
+          } else {
+            token.role = null; // account was deleted
+          }
+        } catch (err) {
+          console.error("JWT role refresh failed:", err);
+        }
+      }
+
       return token;
     },
 

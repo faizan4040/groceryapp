@@ -236,7 +236,17 @@ export default function AddGrocery() {
       resetForm()
       setTimeout(() => setSuccess(false), 3000)
     } catch (err: any) {
-      setServerError(err?.response?.data?.message || "Could not add the product. Please try again.")
+      console.error("Add product failed:", err?.response?.status, err?.response?.data ?? err)
+      const status = err?.response?.status
+      const data = err?.response?.data
+      let msg = typeof data === "object" && data?.message ? data.message : ""
+      if (!msg) {
+        if (status === 413) msg = "Upload is too large for the server. Use smaller images/videos (or fewer at once) and try again."
+        else if (status === 504 || err?.code === "ECONNABORTED") msg = "The upload timed out. Try smaller files or a faster connection."
+        else if (!err?.response) msg = `Network error — could not reach the server (${err?.message || "no response"}).`
+        else msg = `Could not add the product (error ${status}${typeof data === "string" && data ? `: ${data.slice(0, 120)}` : ""}).`
+      }
+      setServerError(msg)
     } finally {
       setLoading(false)
       setProgress(null)
