@@ -3,6 +3,7 @@ import Order from "@/models/order.model";
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { notifyNewOrder } from "@/lib/notifyAdmins";
+import { recordSale } from "@/lib/finance";
 
 export async function POST(req: NextRequest) {
   try {
@@ -41,7 +42,7 @@ export async function POST(req: NextRequest) {
       { _id: dbOrderId, razorpayOrderId: razorpay_order_id },
       {
         isPaid:            true,
-        paymentStatus:     "paid",
+        paidAt:            new Date(),
         razorpayPaymentId: razorpay_payment_id,
         razorpaySignature: razorpay_signature,
       },
@@ -55,6 +56,8 @@ export async function POST(req: NextRequest) {
     }
 
     await notifyNewOrder(order);
+    // money lands in the platform wallet right away (withdrawable after the hold period)
+    await recordSale(order).catch((e) => console.error("[finance] recordSale", e));
 
     return NextResponse.json({
       success: true,

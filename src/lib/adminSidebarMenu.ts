@@ -133,14 +133,16 @@ export const adminSidebarMenu = [
   },
 
   {
-    title: "Payment",
+    title: "Finance",
     url: "#",
     icon: MdOutlinePayments,
     submenu: [
-      {
-        title: "Transactions",
-        url: ADMIN_PAYMENT_SHOW,
-      },
+      { title: "Overview", url: ADMIN_PAYMENT_SHOW },
+      { title: "Transactions", url: `${ADMIN_PAYMENT_SHOW}?tab=transactions` },
+      { title: "Wallet & Withdraw", url: `${ADMIN_PAYMENT_SHOW}?tab=wallet` },
+      { title: "Returns & Refunds", url: `${ADMIN_PAYMENT_SHOW}?tab=returns` },
+      { title: "Statements", url: `${ADMIN_PAYMENT_SHOW}?tab=statements` },
+      { title: "Settings", url: `${ADMIN_PAYMENT_SHOW}?tab=settings` },
     ],
   },
 

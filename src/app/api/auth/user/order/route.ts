@@ -7,7 +7,8 @@ import Razorpay from "razorpay";
 import { evaluateCoupon, redeemCoupon } from "@/lib/coupons";
 import { notifyNewOrder } from "@/lib/notifyAdmins";
 import { auth } from "@/auth";
-import { deliveryFor, priceItems, releaseStock, reserveStock } from "@/lib/orderPricing";
+import { deliveryQuote, priceItems, releaseStock, reserveStock } from "@/lib/orderPricing";
+import { ensureInvoiceNo } from "@/lib/finance";
 
 export async function POST(req: NextRequest) {
   try {
@@ -86,7 +87,8 @@ export async function POST(req: NextRequest) {
     }
 
     // the amount actually charged is always the server's own total
-    const parsedTotal = Math.round((subtotal - discount + deliveryFor(subtotal)) * 100) / 100;
+    const { fee: deliveryFee } = await deliveryQuote(priced.delivery, subtotal);
+    const parsedTotal = Math.round((subtotal - discount + deliveryFee) * 100) / 100;
 
     // if the cart showed a different total (price changed since it was added), ask the customer to review
     const clientTotal = Number(totalAmount);
@@ -127,10 +129,13 @@ export async function POST(req: NextRequest) {
         isPaid: false,
         couponCode: appliedCoupon,
         discount,
+        subtotal,
+        deliveryFee,
         statusHistory: [{ status: "pending", at: new Date() }],
       });
 
       await notifyNewOrder(order);
+      await ensureInvoiceNo(order).catch((e) => console.error("[finance] invoice", e)); // bill number
 
       console.log("COD ORDER CREATED:", order._id);
 
@@ -173,6 +178,8 @@ export async function POST(req: NextRequest) {
     isPaid: false,
     couponCode: appliedCoupon,
     discount,
+    subtotal,
+    deliveryFee,
     statusHistory: [{ status: "pending", at: new Date() }],
   });
 

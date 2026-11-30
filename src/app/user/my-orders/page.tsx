@@ -4,7 +4,9 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { AnimatePresence, motion } from 'motion/react'
 import toast from 'react-hot-toast'
-import { Check, ChevronDown, Clock, MapPin, Package, PackageCheck, RefreshCw, ShoppingBag, Truck, X, Home as HomeIcon, ClipboardCheck } from 'lucide-react'
+import { Check, ChevronDown, Clock, FileText, MapPin, Package, PackageCheck, RefreshCw, RotateCcw, ShoppingBag, Truck, X, Home as HomeIcon, ClipboardCheck } from 'lucide-react'
+import ReturnRequestDialog from '@/components/ReturnRequestDialog'
+import { RETURN_STATUS_LABEL } from '@/lib/returnReasons'
 import Navbar from '@/components/Navbar'
 import { getSocket } from '@/lib/socket'
 import { ORDER_FLOW, STATUS_LABEL, STATUS_TEXT, stepIndex, type OrderStatus } from '@/lib/orderStatus'
@@ -16,6 +18,9 @@ type Order = {
   items: OrderItem[]
   totalAmount: number
   discount?: number
+  deliveryFee?: number
+  refundedAmount?: number
+  returnStatus?: string | null
   couponCode?: string | null
   paymentMethod: 'cod' | 'online'
   isPaid: boolean
@@ -24,6 +29,19 @@ type Order = {
   address: { fullName: string; mobile: string; fullAddress: string; city?: string; pincode?: string }
   createdAt: string
 }
+
+type ReturnReq = {
+  _id: string
+  order: string
+  items: { index: number; name: string; quantity: number }[]
+  status: string
+  refundAmount: number
+  refundMethod?: string
+  refundStatus?: string
+  adminNote?: string
+  createdAt: string
+}
+type ReturnsData = { returns: ReturnReq[]; reasons: string[]; windowDays: number }
 
 const STEP_ICON = [ClipboardCheck, Check, Package, Truck, HomeIcon]
 const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`
@@ -106,8 +124,17 @@ function Tracker({ order }: { order: Order }) {
 }
 
 /* ───────────── order card ───────────── */
-function OrderCard({ order, highlight }: { order: Order; highlight: boolean }) {
+function OrderCard({ order, highlight, returnsData, onReturned }: { order: Order; highlight: boolean; returnsData: ReturnsData | null; onReturned: () => void }) {
   const [open, setOpen] = useState(false)
+  const [returning, setReturning] = useState(false)
+  const myReturns = (returnsData?.returns ?? []).filter((r) => String(r.order) === order._id)
+  const alreadyReturned = new Map<number, number>()
+  myReturns.filter((r) => r.status !== 'rejected').forEach((r) => r.items.forEach((i) => alreadyReturned.set(i.index, (alreadyReturned.get(i.index) ?? 0) + i.quantity)))
+  const deliveredAt = stepTime(order, 'delivered')
+  const windowDays = returnsData?.windowDays ?? 7
+  const [now] = useState(() => Date.now())
+  const withinWindow = !!deliveredAt && (now - new Date(deliveredAt).getTime()) / 86_400_000 <= windowDays
+  const canReturn = order.status === 'delivered' && withinWindow && windowDays > 0 && order.items.some((it, i) => it.quantity > (alreadyReturned.get(i) ?? 0))
   const count = order.items.reduce((n, i) => n + i.quantity, 0)
   const subtotal = order.items.reduce((n, i) => n + i.price * i.quantity, 0)
   const pill = order.status === 'delivered' ? 'bg-emerald-50 text-emerald-700'
@@ -127,6 +154,7 @@ function OrderCard({ order, highlight }: { order: Order; highlight: boolean }) {
         </div>
         <div className="flex items-center gap-2">
           <span className={`rounded-full px-3 py-1 text-xs font-bold ${pill}`}>{STATUS_LABEL[order.status] ?? order.status}</span>
+          {order.returnStatus && <span className="rounded-full bg-[#FFF3EE] px-3 py-1 text-xs font-bold text-[#C9432A]">{RETURN_STATUS_LABEL[order.returnStatus] ?? order.returnStatus}</span>}
           <span className="font-heading text-lg font-extrabold text-neutral-950">{inr(order.totalAmount)}</span>
         </div>
       </header>
@@ -170,18 +198,65 @@ function OrderCard({ order, highlight }: { order: Order; highlight: boolean }) {
                 <div className="space-y-1.5 rounded-xl bg-white p-4">
                   <p className="flex justify-between text-neutral-600"><span>Items</span><span>{inr(subtotal)}</span></p>
                   {!!order.discount && <p className="flex justify-between text-emerald-700"><span>Coupon {order.couponCode}</span><span>− {inr(order.discount)}</span></p>}
+                  {order.deliveryFee != null && <p className="flex justify-between text-neutral-600"><span>Delivery</span><span>{order.deliveryFee > 0 ? inr(order.deliveryFee) : 'Free'}</span></p>}
                   <p className="flex justify-between border-t border-[#F3EBDF] pt-1.5 font-bold text-neutral-900"><span>Total</span><span>{inr(order.totalAmount)}</span></p>
+                  {!!order.refundedAmount && <p className="flex justify-between font-semibold text-[#C9432A]"><span>Refunded</span><span>− {inr(order.refundedAmount)}</span></p>}
                   <p className="pt-1 text-xs text-neutral-500">{order.paymentMethod === 'cod' ? (order.isPaid ? 'Cash on delivery · paid' : 'Cash on delivery · pay at the door') : order.isPaid ? 'Paid online' : 'Online payment pending'}</p>
                 </div>
                 <div className="flex gap-2.5 rounded-xl bg-white p-4">
                   <MapPin size={17} className="mt-0.5 shrink-0 text-[#E4553A]" />
                   <p className="text-neutral-700"><b className="text-neutral-900">{order.address.fullName}</b> · {order.address.mobile}<br />{order.address.fullAddress}</p>
                 </div>
+
+                {/* returns on this order */}
+                {myReturns.map((r) => (
+                  <div key={r._id} className="rounded-xl bg-white p-4">
+                    <p className="flex items-center justify-between gap-2 font-semibold text-neutral-900">
+                      <span>{RETURN_STATUS_LABEL[r.status] ?? r.status}</span>
+                      <span>{inr(r.refundAmount)}</span>
+                    </p>
+                    <p className="text-xs text-neutral-500">{r.items.map((i) => `${i.name} × ${i.quantity}`).join(', ')} · {when(r.createdAt)}</p>
+                    {r.status === 'refunded' && (
+                      <p className="mt-1 text-xs text-emerald-700">
+                        {r.refundMethod === 'razorpay'
+                          ? r.refundStatus === 'processed' ? 'Refunded to your original payment method' : 'Refund started — it reaches your account in 5–7 working days'
+                          : r.refundMethod === 'none' ? 'Closed' : `Refunded by ${r.refundMethod?.toUpperCase()}`}
+                      </p>
+                    )}
+                    {r.adminNote && <p className="mt-1 text-xs text-neutral-600">Note from store: {r.adminNote}</p>}
+                  </div>
+                ))}
+
+                <div className="flex flex-wrap gap-2">
+                  <a href={`/invoice/${order._id}`} target="_blank" rel="noopener" className="inline-flex items-center gap-1.5 rounded-full border border-[#E8DCCB] bg-white px-4 py-2 text-sm font-semibold text-neutral-800 hover:border-neutral-900">
+                    <FileText size={15} /> Download bill
+                  </a>
+                  {canReturn && (
+                    <button onClick={() => setReturning(true)} className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#E4553A] px-4 py-2 text-sm font-bold text-white">
+                      <RotateCcw size={15} /> Return items
+                    </button>
+                  )}
+                </div>
+                {order.status === 'delivered' && !canReturn && !myReturns.length && deliveredAt && (
+                  <p className="text-xs text-neutral-400">Returns were open for {windowDays} days after delivery.</p>
+                )}
               </div>
             </div>
           </motion.div>
         )}
       </AnimatePresence>
+
+      {returning && (
+        <ReturnRequestDialog
+          orderId={order._id}
+          code={order._id.slice(-6).toUpperCase()}
+          items={order.items}
+          alreadyReturned={alreadyReturned}
+          reasons={returnsData?.reasons ?? ['Other']}
+          onClose={() => setReturning(false)}
+          onDone={() => { setReturning(false); onReturned() }}
+        />
+      )}
     </motion.article>
   )
 }
@@ -192,6 +267,14 @@ export default function MyOrdersPage() {
   const [error, setError] = useState('')
   const [tab, setTab] = useState<'active' | 'past'>('active')
   const [flash, setFlash] = useState<string | null>(null)
+  const [returnsData, setReturnsData] = useState<ReturnsData | null>(null)
+
+  const loadReturns = useCallback(async () => {
+    try {
+      const res = await fetch('/api/returns', { cache: 'no-store' })
+      if (res.ok) setReturnsData(await res.json())
+    } catch { /* returns are optional on this page */ }
+  }, [])
 
   const load = useCallback(async () => {
     try {
@@ -208,11 +291,12 @@ export default function MyOrdersPage() {
   // first load + gentle refresh every 20s (works even without the live socket)
   useEffect(() => {
     load() // eslint-disable-line react-hooks/set-state-in-effect -- async fetch, state is set after it resolves
+    loadReturns()
     const id = setInterval(load, 20_000)
     const onFocus = () => load()
     window.addEventListener('focus', onFocus)
     return () => { clearInterval(id); window.removeEventListener('focus', onFocus) }
-  }, [load])
+  }, [load, loadReturns])
 
   // live updates: join this customer's socket room and refresh when the store moves an order
   const userId = orders?.[0]?.userId
@@ -277,7 +361,7 @@ export default function MyOrdersPage() {
             </div>
           )}
 
-          {list.map((o) => <OrderCard key={o._id} order={o} highlight={flash === o._id} />)}
+          {list.map((o) => <OrderCard key={o._id} order={o} highlight={flash === o._id} returnsData={returnsData} onReturned={() => { load(); loadReturns() }} />)}
         </div>
 
         <p className="mt-8 flex items-center justify-center gap-1.5 text-xs text-neutral-400"><Clock size={13} /> This page refreshes automatically.</p>

@@ -6,6 +6,7 @@ import DeliveryAssignment from "@/models/deliveryAssignment.model";
 import Order from "@/models/order.model";
 import User from "@/models/user.models";
 import emitEventHandler from "@/lib/emitEventHandler";
+import { afterOrderUpdate } from "@/lib/finance";
 
 /**
  * POST — the delivery partner marks their order as delivered.
@@ -48,8 +49,12 @@ export async function POST(
     if (order.status !== "delivered" && order.status !== "cancelled") {
       order.status = "delivered";
       order.statusHistory = [...(order.statusHistory ?? []), { status: "delivered", at: new Date() }];
-      if (order.paymentMethod === "cod") order.isPaid = true; // cash collected at the door
+      if (order.paymentMethod === "cod" && !order.isPaid) {
+        order.isPaid = true; // cash collected at the door
+        order.paidAt = new Date();
+      }
       await order.save();
+      await afterOrderUpdate(order, "out for delivery"); // COD cash → wallet
     }
 
     // live update for the customer's tracker and the admin screens

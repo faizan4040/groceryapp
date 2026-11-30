@@ -4,7 +4,7 @@ import connectDB from "@/lib/db"
 import Grocery, { type IVariant } from "@/models/grocery.models"
 import { isAdmin } from "@/lib/requireAdmin"
 import { uploadOnCloudinary } from "@/lib/cloudinary"
-import { checkImageFile, parseVariantRows } from "@/lib/variantInput"
+import { checkImageFile, parseDeliveryCharge, parseVariantRows } from "@/lib/variantInput"
 
 type Ctx = { params: Promise<{ id: string }> }
 
@@ -43,6 +43,8 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     try { raw = JSON.parse(String(form.get("variants") ?? "[]")) } catch { return NextResponse.json({ message: "Invalid pack sizes" }, { status: 400 }) }
     const parsed = parseVariantRows(raw, form)
     if (!parsed.ok) return NextResponse.json({ message: parsed.message }, { status: 400 })
+    const delivery = parseDeliveryCharge(form)
+    if (!delivery.ok) return NextResponse.json({ message: delivery.message }, { status: 400 })
 
     /* uploads in parallel */
     const [mainUrl, imageUrls, videoUrls] = await Promise.all([
@@ -75,6 +77,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     product.originalPrice = def.originalPrice ?? undefined
     product.discount = def.discount ?? 0
     product.stock = variants.reduce((n, v) => n + (v.stock ?? 0), 0)
+    if (delivery.value) product.deliveryCharge = delivery.value
     await product.save()
 
     return NextResponse.json({ message: "Product updated", product })

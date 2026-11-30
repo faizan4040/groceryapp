@@ -1,10 +1,20 @@
 import mongoose from 'mongoose'
 import Grocery from '@/models/grocery.models'
+import { computeDeliveryFee, getSettings, type DeliveryInfo } from '@/lib/finance'
 
-/* Same rule as checkout: free delivery from ₹499, otherwise ₹49. */
-export const DELIVERY_THRESHOLD = 499
-export const DELIVERY_FEE = 49
-export const deliveryFor = (subtotal: number) => (subtotal >= DELIVERY_THRESHOLD ? 0 : DELIVERY_FEE)
+/**
+ * Delivery fee for an order, from each product's own setting (admin → product form)
+ * and the finance settings (default fee, free-delivery threshold).
+ */
+export async function deliveryQuote(products: DeliveryInfo[], subtotal: number) {
+  const s = await getSettings()
+  return {
+    fee: computeDeliveryFee(products, subtotal, s),
+    freeAbove: s.deliveryEnabled ? s.freeDeliveryAbove : 0,
+    // would any product in this cart charge delivery below the threshold?
+    charged: s.deliveryEnabled && products.some((p) => p?.enabled !== false),
+  }
+}
 
 const MAX_QTY = 50
 
@@ -28,13 +38,16 @@ type GroceryDoc = {
   unit: string
   image: string
   variants?: { label: string; price: number; stock?: number; image?: string }[]
+  deliveryCharge?: DeliveryInfo
 }
 
 /**
  * Turn the cart the browser sent into trusted order lines: real names, real prices,
  * real pack sizes. Only the product id, pack label and quantity are taken from the request.
  */
-export async function priceItems(raw: unknown): Promise<{ ok: true; items: PricedItem[]; subtotal: number } | Fail> {
+export async function priceItems(
+  raw: unknown,
+): Promise<{ ok: true; items: PricedItem[]; subtotal: number; delivery: DeliveryInfo[] } | Fail> {
   if (!Array.isArray(raw) || raw.length === 0) return { ok: false, status: 400, message: 'Your cart is empty' }
   if (raw.length > 50) return { ok: false, status: 400, message: 'Too many items in one order' }
 
@@ -45,9 +58,11 @@ export async function priceItems(raw: unknown): Promise<{ ok: true; items: Price
   const byId = new Map(docs.map((d) => [String(d._id), d]))
 
   const items: PricedItem[] = []
+  const delivery: DeliveryInfo[] = []
   for (const r of raw as Record<string, unknown>[]) {
     const g = byId.get(String(r.grocery))
     if (!g) return { ok: false, status: 409, message: 'A product in your cart is no longer available — please remove it' }
+    delivery.push(g.deliveryCharge ?? null)
 
     const qty = Math.floor(Number(r.quantity))
     if (!Number.isFinite(qty) || qty < 1 || qty > MAX_QTY) return { ok: false, status: 400, message: `Invalid quantity for ${g.name}` }
@@ -81,7 +96,7 @@ export async function priceItems(raw: unknown): Promise<{ ok: true; items: Price
   }
 
   const subtotal = Math.round(items.reduce((n, i) => n + i.price * i.quantity, 0) * 100) / 100
-  return { ok: true, items, subtotal }
+  return { ok: true, items, subtotal, delivery }
 }
 
 /** Take stock for every line atomically. If any line is short, everything taken so far is put back. */

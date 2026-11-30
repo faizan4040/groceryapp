@@ -26,7 +26,7 @@ export async function evaluateCoupon(rawCode: unknown, subtotal: number): Promis
   if (!c) return { ok: false, status: 404, message: 'Invalid coupon code' }
   if (!c.isActive) return { ok: false, status: 400, message: 'This coupon is no longer active' }
   if (new Date() > new Date(c.expiryDate)) return { ok: false, status: 400, message: 'This coupon has expired' }
-  if (c.usageLimit != null && c.usedCount >= c.usageLimit) return { ok: false, status: 400, message: 'Coupon usage limit reached' }
+  if (c.usageLimit != null && c.usageLimit > 0 && c.usedCount >= c.usageLimit) return { ok: false, status: 400, message: 'Coupon usage limit reached' }
   if (c.minPurchase > 0 && subtotal < c.minPurchase) return { ok: false, status: 400, message: `Minimum purchase of ₹${c.minPurchase} required` }
 
   const raw = c.discountType === 'percentage' ? (subtotal * c.discountValue) / 100 : c.discountValue
@@ -45,7 +45,8 @@ export async function redeemCoupon(code: string): Promise<boolean> {
       code,
       isActive: true,
       expiryDate: { $gte: new Date() },
-      $or: [{ usageLimit: null }, { $expr: { $lt: ['$usedCount', '$usageLimit'] } }],
+      // null or 0 = unlimited (older coupons saved an empty limit as 0)
+      $or: [{ usageLimit: null }, { usageLimit: { $lte: 0 } }, { $expr: { $lt: ['$usedCount', '$usageLimit'] } }],
     },
     { $inc: { usedCount: 1 } },
   )
@@ -58,7 +59,7 @@ export async function getUsableCoupons(): Promise<{ code: string; summary: strin
     await connectDB()
     const list = await Coupon.find({ isActive: true, expiryDate: { $gte: new Date() } }).lean<CouponDoc[]>()
     return list
-      .filter((c) => c.usageLimit == null || c.usedCount < c.usageLimit)
+      .filter((c) => c.usageLimit == null || c.usageLimit <= 0 || c.usedCount < c.usageLimit)
       .map((c) => ({
         code: c.code,
         summary: `${c.discountType === 'percentage' ? `${c.discountValue}% off` : `₹${c.discountValue} off`}${c.minPurchase > 0 ? ` · min ₹${c.minPurchase}` : ''}`,
@@ -77,7 +78,7 @@ export async function getCouponOffers(): Promise<CouponOffer[]> {
     await connectDB()
     const list = await Coupon.find({ isActive: true, expiryDate: { $gte: new Date() } }).lean<CouponDoc[]>()
     return list
-      .filter((c) => c.usageLimit == null || c.usedCount < c.usageLimit)
+      .filter((c) => c.usageLimit == null || c.usageLimit <= 0 || c.usedCount < c.usageLimit)
       .map((c) => ({
         code: c.code,
         discountType: c.discountType,

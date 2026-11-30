@@ -6,6 +6,9 @@ import User from "@/models/user.models";
 
 import { NextRequest, NextResponse } from "next/server";
 import { isAdmin } from "@/lib/requireAdmin";
+import { afterOrderUpdate } from "@/lib/finance";
+import { releaseStock } from "@/lib/orderPricing";
+import { canMove } from "@/lib/orderStatus";
 
 export async function POST(
   req: NextRequest,
@@ -29,8 +32,20 @@ export async function POST(
       );
     }
 
+    const prevStatus = order.status;
+    if (status !== prevStatus && !canMove(prevStatus, status)) {
+      return NextResponse.json({ message: `Can't change this order from "${prevStatus}" to "${status}"` }, { status: 400 });
+    }
+
     // update order status
     order.status = status;
+    if (status !== prevStatus) {
+      order.statusHistory = [...(order.statusHistory ?? []), { status, at: new Date() }];
+    }
+    if (status === "delivered" && order.paymentMethod === "cod" && !order.isPaid) {
+      order.isPaid = true; // cash collected at the door
+      order.paidAt = new Date();
+    }
 
     let deliveryBoysPayload: any[] = [];
 
@@ -100,6 +115,10 @@ export async function POST(
     }
 
     await order.save();
+    if (status === "cancelled" && prevStatus !== "cancelled") {
+      await releaseStock(order.items.map((i: { grocery: unknown; quantity: number; variant?: string }) => ({ grocery: i.grocery, quantity: i.quantity, variant: i.variant || "" })));
+    }
+    await afterOrderUpdate(order, prevStatus);
     await emitEventHandler("order-status-update", {
       orderId: order._id,
       status: order.status,

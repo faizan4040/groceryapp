@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useEffect } from 'react'
+import { useDeliveryQuote } from '@/hooks/useDeliveryQuote'
 import { X, Plus, Minus, Trash2, ShoppingBag, ArrowRight, Truck, Lock } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
 import Image from 'next/image'
@@ -14,9 +15,9 @@ import { SPICE_CATEGORIES } from '@/components/SpiceArt'
 const fmt = (n: number) =>
   `₹${n.toLocaleString('en-IN', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })}`
 
-// keep in sync with /user/cart and /user/checkout
-const DELIVERY_THRESHOLD = 499
-const DELIVERY_FEE = 49
+// shown until the server quote arrives (real values come from Finance → Settings + each product)
+const DEFAULT_THRESHOLD = 499
+const DEFAULT_FEE = 49
 
 const WEIGHT_UNITS = ['g', 'kg', 'ml', 'liter']
 
@@ -31,10 +32,12 @@ export default function CartSidebar({ open, onClose }: CartSidebarProps) {
   const cartData: ICartItem[] = useSelector((state: RootState) => state.cart.cartData)
 
   const subtotal = cartData.reduce((s, i) => s + i.price * i.quantity, 0)
-  const delivery = subtotal === 0 || subtotal >= DELIVERY_THRESHOLD ? 0 : DELIVERY_FEE
+  const quote = useDeliveryQuote(cartData)
+  const DELIVERY_THRESHOLD = quote ? quote.freeAbove : DEFAULT_THRESHOLD
+  const delivery = quote ? quote.fee : subtotal === 0 || subtotal >= DEFAULT_THRESHOLD ? 0 : DEFAULT_FEE
   const total = subtotal + delivery
   const totalQty = cartData.reduce((s, i) => s + i.quantity, 0)
-  const progress = Math.min(100, (subtotal / DELIVERY_THRESHOLD) * 100)
+  const progress = delivery === 0 || DELIVERY_THRESHOLD <= 0 ? 100 : Math.min(100, (subtotal / DELIVERY_THRESHOLD) * 100)
   const remaining = Math.max(0, DELIVERY_THRESHOLD - subtotal)
   const empty = cartData.length === 0
 
@@ -103,7 +106,9 @@ export default function CartSidebar({ open, onClose }: CartSidebarProps) {
                     <Truck size={15} className={delivery === 0 ? 'text-green-400' : 'text-red-400'} />
                     {delivery === 0
                       ? <span><strong className="text-white">Free delivery</strong> unlocked on this order</span>
-                      : <span>Add <strong className="text-white">{fmt(remaining)}</strong> more for <strong className="text-white">free delivery</strong></span>}
+                      : DELIVERY_THRESHOLD > 0
+                        ? <span>Add <strong className="text-white">{fmt(remaining)}</strong> more for <strong className="text-white">free delivery</strong></span>
+                        : <span>Delivery charge <strong className="text-white">{fmt(delivery)}</strong> on this order</span>}
                   </p>
                   <div className="mt-2.5 h-1.5 rounded-full bg-white/10 overflow-hidden">
                     <motion.div

@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import mongoose from 'mongoose';
 import { auth } from '@/auth';
 import User from '@/models/user.models';
+import Grocery from '@/models/grocery.models';
 import { isAdmin } from '@/lib/requireAdmin';
 
 /** The signed-in user's database record (never trust a userId sent by the browser). */
@@ -27,9 +28,10 @@ export async function GET(req: NextRequest) {
       if (!(await isAdmin())) {
         return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 403 });
       }
-      // Admin: all reviews with user info populated
+      // Admin: all reviews with user + product info populated
       reviews = await Review.find({})
         .populate('userId', 'name email mobile image')
+        .populate({ path: 'groceryId', select: 'name image', model: Grocery })
         .sort({ createdAt: -1 })
         .lean();
     } else if (groceryId) {

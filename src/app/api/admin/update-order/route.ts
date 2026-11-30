@@ -7,6 +7,7 @@ import emitEventHandler from "@/lib/emitEventHandler"
 import { isAdmin } from "@/lib/requireAdmin"
 import { canMove, STATUS_LABEL, type OrderStatus } from "@/lib/orderStatus"
 import { releaseStock } from "@/lib/orderPricing"
+import { afterOrderUpdate } from "@/lib/finance"
 
 export async function PUT(req: NextRequest) {
   try {
@@ -54,7 +55,7 @@ export async function PUT(req: NextRequest) {
       order.status = status
       order.statusHistory = [...(order.statusHistory ?? []), { status, at: new Date() }]
       // cash on delivery is collected at the door
-      if (status === "delivered" && order.paymentMethod === "cod") order.isPaid = true
+      if (status === "delivered" && order.paymentMethod === "cod") { order.isPaid = true; order.paidAt = order.paidAt ?? new Date() }
     }
     if (isPaid !== undefined && typeof isPaid === "boolean") order.isPaid = isPaid
 
@@ -142,6 +143,9 @@ export async function PUT(req: NextRequest) {
       await releaseStock(order.items.map((i: { grocery: unknown; quantity: number; variant?: string }) => ({ grocery: i.grocery, quantity: i.quantity, variant: i.variant || "" })))
     }
 
+    // wallet credit / automatic refund on cancel
+    const refund = await afterOrderUpdate(order, prevStatus)
+
     if (statusChanged) {
       const update = { orderId: String(order._id), status: order.status, at: new Date().toISOString() }
       await emitEventHandler("order-status-update", update, String(order.userId)) // the customer
@@ -150,8 +154,9 @@ export async function PUT(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      message: "Order updated successfully",
+      message: refund && !refund.ok ? `Order updated, but the refund failed: ${refund.message}` : "Order updated successfully",
       order,
+      refund,
     })
   } catch (error: any) {
     console.error(" Update order error:", error)

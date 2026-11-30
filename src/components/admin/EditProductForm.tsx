@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import toast from 'react-hot-toast'
+import DeliveryChargeField, { deliveryPayload, type DeliveryChargeValue } from '@/components/admin/DeliveryChargeField'
 import {
   ArrowDown, ArrowLeft, ArrowUp, Camera, Check, Copy, ExternalLink, Loader2, Plus, Save, Star, Trash2, Video, X, Zap,
 } from 'lucide-react'
@@ -26,6 +27,7 @@ export type EditableProduct = {
   originalPrice?: number | null
   stock: number
   variants?: { label: string; quantity?: number; unit?: string; price: number; originalPrice?: number; stock?: number; image?: string; video?: string }[]
+  deliveryCharge?: { enabled?: boolean; fee?: number | null } | null
 }
 
 type Row = {
@@ -79,6 +81,11 @@ export default function EditProductForm({ product, categories }: { product: Edit
   const [category, setCategory] = useState(product.category)
   const [description, setDescription] = useState(product.description ?? '')
   const [tags, setTags] = useState((product.tags ?? []).join(', '))
+  const initialDelivery: DeliveryChargeValue = {
+    enabled: product.deliveryCharge?.enabled !== false,
+    fee: product.deliveryCharge?.fee != null ? String(product.deliveryCharge.fee) : '',
+  }
+  const [delivery, setDelivery] = useState<DeliveryChargeValue>(initialDelivery)
   const [mainFile, setMainFile] = useState<File | null>(null)
   const [mainPreview, setMainPreview] = useState<string | null>(null)
   const [rows, setRows] = useState<Row[]>(() => toRows(product))
@@ -163,6 +170,7 @@ export default function EditProductForm({ product, categories }: { product: Edit
     fd.append('category', category)
     fd.append('description', description.trim())
     fd.append('tags', tags)
+    fd.append('deliveryCharge', deliveryPayload(delivery))
     if (mainFile) fd.append('image', mainFile)
     fd.append('variants', JSON.stringify(rows.map((r) => ({
       quantity: Number(r.quantity), unit: r.unit, sellingPrice: Number(r.sellingPrice), mrp: r.mrp ? Number(r.mrp) : '', stock: Number(r.stock),
@@ -229,6 +237,7 @@ export default function EditProductForm({ product, categories }: { product: Edit
             <span className="mb-1.5 block text-[13px] font-semibold text-neutral-700">Tags <span className="font-normal text-neutral-400">(comma separated, shown on the product page)</span></span>
             <input value={tags} onChange={(e) => { setTags(e.target.value); touch() }} placeholder="No added colour, Freshly ground" className={cell() + ' py-2.5'} />
           </label>
+          <DeliveryChargeField value={delivery} onChange={(v) => { setDelivery(v); touch() }} />
         </div>
         <div>
           <span className="mb-1.5 block text-[13px] font-semibold text-neutral-700">Main photo</span>
@@ -343,7 +352,7 @@ export default function EditProductForm({ product, categories }: { product: Edit
               : <span className="inline-flex items-center gap-1.5 text-neutral-400"><Check size={15} /> All changes saved</span>}
           </p>
           <div className="flex items-center gap-2">
-            {dirty && !saving && <button onClick={() => { if (window.confirm('Discard your changes?')) { setRows(toRows(product)); setName(product.name); setCategory(product.category); setDescription(product.description ?? ''); setTags((product.tags ?? []).join(', ')); setMainFile(null); setMainPreview(null); setErrors({}); setDirty(false) } }} className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl px-4 text-sm font-semibold text-neutral-600 hover:bg-neutral-100"><X size={15} /> Discard</button>}
+            {dirty && !saving && <button onClick={() => { if (window.confirm('Discard your changes?')) { setRows(toRows(product)); setName(product.name); setCategory(product.category); setDescription(product.description ?? ''); setTags((product.tags ?? []).join(', ')); setDelivery(initialDelivery); setMainFile(null); setMainPreview(null); setErrors({}); setDirty(false) } }} className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl px-4 text-sm font-semibold text-neutral-600 hover:bg-neutral-100"><X size={15} /> Discard</button>}
             <button onClick={save} disabled={saving || !dirty} className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl bg-[#F2541B] px-5 text-sm font-semibold text-white shadow-md shadow-[#F2541B]/25 hover:bg-[#D9430E] disabled:cursor-not-allowed disabled:opacity-50">
               {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />} Save product
             </button>

@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useEffect, useRef, useState, useCallback } from 'react'
+import { useDeliveryQuote } from '@/hooks/useDeliveryQuote'
 import dynamic from 'next/dynamic'
 import { useRouter } from 'next/navigation'
 import { useSelector, useDispatch } from 'react-redux'
@@ -256,7 +257,10 @@ const handleCoupon = async () => {
 
   /* ─── Totals ─── */
   const subtotal   = cartData.reduce((s, i) => s + i.price * i.quantity, 0)
-  const delivery   = subtotal >= DELIVERY_THRESHOLD ? 0 : DELIVERY_FEE
+  // delivery comes from the server: each product's own delivery setting + the free-delivery threshold
+  const quote      = useDeliveryQuote(cartData)
+  const freeAbove  = quote ? quote.freeAbove : DELIVERY_THRESHOLD
+  const delivery   = quote ? quote.fee : subtotal >= DELIVERY_THRESHOLD ? 0 : DELIVERY_FEE
   const finalTotal = subtotal + delivery - discount
 
   const buildPayload = (extraFields: Record<string, any> = {}) => ({
@@ -325,15 +329,15 @@ const handleCoupon = async () => {
       key:          key || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID,
       amount,
       currency,
-      name:         'FreshCart',
-      description:  'Grocery Order',
+      name:         'LazzatBits',
+      description:  'Masala order',
       order_id:     razorpayOrderId,
       prefill: {
         name:    address.fullName,
         contact: address.mobile,
         email:   userData?.email || '',
       },
-      theme: { color: '#059669' },
+      theme: { color: '#E4553A' },
 
       // 3. On success → verify on backend, then clear cart
       handler: async (response: {
@@ -734,9 +738,9 @@ const handleCoupon = async () => {
                       valueClass="text-emerald-600 font-semibold"
                     />
                   )}
-                  {delivery !== 0 && (
+                  {delivery !== 0 && freeAbove > subtotal && (
                     <p className="text-xs text-amber-600 bg-amber-50 rounded-xl px-3 py-2">
-                      🛵 Add {fmt(DELIVERY_THRESHOLD - subtotal)} more for FREE delivery!
+                      🛵 Add {fmt(freeAbove - subtotal)} more for FREE delivery!
                     </p>
                   )}
                   <hr className="border-gray-100" />

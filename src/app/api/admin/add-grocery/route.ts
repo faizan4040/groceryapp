@@ -3,6 +3,7 @@ import connectDB from "@/lib/db";
 import { NextRequest, NextResponse } from "next/server";
 import { uploadOnCloudinary } from "@/lib/cloudinary";
 import Grocery, { UNITS, IVariant } from "@/models/grocery.models";
+import { parseDeliveryCharge } from "@/lib/variantInput";
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
@@ -39,6 +40,9 @@ export async function POST(req: NextRequest) {
     }
     const imgError = checkImage(image, "Main image");
     if (imgError) return NextResponse.json({ message: imgError }, { status: 400 });
+
+    const delivery = parseDeliveryCharge(form);
+    if (!delivery.ok) return NextResponse.json({ message: delivery.message }, { status: 400 });
 
     /* ── variants ── */
     let rawVariants: any[];
@@ -147,6 +151,7 @@ export async function POST(req: NextRequest) {
       originalPrice: def.originalPrice ?? null,
       discount: def.discount ?? 0,
       stock: variants.reduce((s, v) => s + (v.stock ?? 0), 0),
+      ...(delivery.value ? { deliveryCharge: delivery.value } : {}),
     });
 
     return NextResponse.json({ message: "Product added successfully", data: grocery }, { status: 201 });

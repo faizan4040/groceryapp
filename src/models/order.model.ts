@@ -36,8 +36,17 @@ export interface IOrder extends Document {
 
   razorpayOrderId?:   string;
   razorpayPaymentId?: string;
+  razorpaySignature?: string;
   couponCode?:   string;
   discount?:     number;
+  subtotal?:     number;   // items total before discount
+  deliveryFee?:  number;
+  invoiceNo?:    string;
+  invoiceDate?:  Date;
+  paidAt?:       Date;
+  refundedAmount?: number;
+  refundStatus?: 'none' | 'partial' | 'full';
+  returnStatus?: string | null; // latest return request status
   createdAt?:    Date;
   updatedAt?:    Date;
 }
@@ -99,6 +108,17 @@ const OrderSchema = new Schema<IOrder>({
   // when each step happened — drives the customer's order timeline
   statusHistory:     { type: [{ status: String, at: Date, note: String, _id: false }], default: [] },
   discount:          { type: Number, default: 0 },
+
+  // finance
+  subtotal:          { type: Number },
+  deliveryFee:       { type: Number, default: 0 },
+  invoiceNo:         { type: String, index: true, sparse: true },
+  invoiceDate:       { type: Date },
+  paidAt:            { type: Date },
+  razorpaySignature: { type: String, select: false },
+  refundedAmount:    { type: Number, default: 0 },
+  refundStatus:      { type: String, enum: ['none', 'partial', 'full'], default: 'none' },
+  returnStatus:      { type: String, default: null },
 
 }, { timestamps: true });
 

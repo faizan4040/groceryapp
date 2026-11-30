@@ -5,6 +5,7 @@ import {
   Trash2, Layers, AlignLeft, AlertCircle, Copy, Camera, Video, Zap,
 } from "lucide-react"
 import React, { ChangeEvent, useCallback, useEffect, useRef, useState } from "react"
+import DeliveryChargeField, { deliveryPayload, type DeliveryChargeValue } from "@/components/admin/DeliveryChargeField"
 import { motion, AnimatePresence } from "motion/react"
 import { Button } from "@/components/ui/button"
 import {
@@ -64,6 +65,7 @@ export default function AddGrocery() {
   const [name, setName] = useState("")
   const [category, setCategory] = useState("")
   const [description, setDescription] = useState("")
+  const [delivery, setDelivery] = useState<DeliveryChargeValue>({ enabled: true, fee: "" })
   const [preview, setPreview] = useState<string | null>(null)
   const [mainImage, setMainImage] = useState<File | null>(null)
   const [isDragging, setIsDragging] = useState(false)
@@ -196,6 +198,7 @@ export default function AddGrocery() {
 
   const resetForm = () => {
     setName(""); setCategory(""); setDescription("")
+    setDelivery({ enabled: true, fee: "" })
     setPreview(null); setMainImage(null)
     setVariants([emptyRow()])
     if (fileInputRef.current) fileInputRef.current.value = ""
@@ -210,6 +213,7 @@ export default function AddGrocery() {
       fd.append("name", name.trim())
       fd.append("category", category)
       if (description.trim()) fd.append("description", description.trim())
+      fd.append("deliveryCharge", deliveryPayload(delivery))
       fd.append("image", mainImage!)
       fd.append(
         "variants",
@@ -342,6 +346,10 @@ export default function AddGrocery() {
             onChange={(e) => setDescription(e.target.value)}
           />
           <p className="text-[11px] text-gray-400 mt-1 text-right">{description.length}/600</p>
+        </div>
+
+        <div className="mb-4">
+          <DeliveryChargeField value={delivery} onChange={setDelivery} />
         </div>
 
         {/* Main image */}

@@ -34,6 +34,8 @@ interface IGroceryDoc {
   nutritionServing?: string;
   featured?: boolean;
   featuredAt?: Date;
+  // delivery charge for this product (missing = charged at the default fee)
+  deliveryCharge?: { enabled: boolean; fee?: number | null };
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -109,6 +111,12 @@ const grocerySchema = new mongoose.Schema<IGroceryDoc>(
     // shown in the home-page "Featured" carousel when true (toggled from admin → View Grocery)
     featured: { type: Boolean, default: false, index: true },
     featuredAt: { type: Date },
+
+    // admin decides per product: charge delivery or not, and how much (empty fee = default from finance settings)
+    deliveryCharge: {
+      enabled: { type: Boolean, default: true },
+      fee: { type: Number, min: 0, default: null },
+    },
   },
   {
     timestamps: true,

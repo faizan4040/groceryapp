@@ -81,3 +81,19 @@ export function parseVariantRows(raw: unknown, form: FormData): { ok: true; rows
   }
   return { ok: true, rows }
 }
+
+/**
+ * Delivery charge option from the product form: field `deliveryCharge` = JSON { enabled, fee }.
+ * fee empty/null = use the default fee from Finance → Settings.
+ */
+export function parseDeliveryCharge(form: FormData): { ok: true; value: { enabled: boolean; fee: number | null } | undefined } | { ok: false; message: string } {
+  const raw = form.get("deliveryCharge")
+  if (raw == null || raw === "") return { ok: true, value: undefined }
+  let v: { enabled?: unknown; fee?: unknown }
+  try { v = JSON.parse(String(raw)) } catch { return { ok: false, message: "Invalid delivery charge" } }
+  const enabled = v?.enabled !== false
+  if (v?.fee === "" || v?.fee == null) return { ok: true, value: { enabled, fee: null } }
+  const fee = Number(v.fee)
+  if (!Number.isFinite(fee) || fee < 0 || fee > 1000) return { ok: false, message: "Delivery charge must be between ₹0 and ₹1000" }
+  return { ok: true, value: { enabled, fee: Math.round(fee * 100) / 100 } }
+}

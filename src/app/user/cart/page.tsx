@@ -1,6 +1,7 @@
 'use client'
 
 import { ArrowLeft, ShoppingBasket, Trash2, Plus, Minus, Tag, Truck, ShieldCheck } from 'lucide-react'
+import { useDeliveryQuote } from '@/hooks/useDeliveryQuote'
 import { motion, AnimatePresence } from 'motion/react'
 import Link from 'next/link'
 import React, { useState } from 'react'
@@ -17,8 +18,9 @@ import { useRouter } from 'next/navigation'
 const fmt = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(n)
 
-const DELIVERY_THRESHOLD = 499
-const DELIVERY_FEE = 49
+// shown until the server quote arrives (real values come from Finance → Settings + each product)
+const DEFAULT_THRESHOLD = 499
+const DEFAULT_FEE = 49
 const DISCOUNT_RATE = 0.05
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -33,7 +35,10 @@ export default function CartPage() {
   // ── Calculations ─────────────────────────────────────────────────────────
   const subtotal = cartData.reduce((sum, i) => sum + i.price * i.quantity, 0)
   const discount = promoApplied ? subtotal * DISCOUNT_RATE : 0
-  const delivery = subtotal - discount >= DELIVERY_THRESHOLD ? 0 : DELIVERY_FEE
+  const quote = useDeliveryQuote(cartData)
+  const DELIVERY_THRESHOLD = quote ? quote.freeAbove : DEFAULT_THRESHOLD
+  const DELIVERY_FEE = quote ? quote.fee || DEFAULT_FEE : DEFAULT_FEE
+  const delivery = quote ? quote.fee : subtotal - discount >= DEFAULT_THRESHOLD ? 0 : DEFAULT_FEE
   const total = subtotal - discount + delivery
   const savings = discount + (delivery === 0 && subtotal > 0 ? DELIVERY_FEE : 0)
   const totalQty = cartData.reduce((s, i) => s + i.quantity, 0)
@@ -118,7 +123,9 @@ export default function CartPage() {
             <Truck size={16} />
             {delivery === 0
               ? <span> You qualify for <strong>free delivery!</strong></span>
-              : <span>Add {fmt(DELIVERY_THRESHOLD - (subtotal - discount))} more for <strong>free delivery</strong></span>}
+              : DELIVERY_THRESHOLD > 0
+                ? <span>Add {fmt(Math.max(0, DELIVERY_THRESHOLD - (subtotal - discount)))} more for <strong>free delivery</strong></span>
+                : <span>Delivery charge {fmt(delivery)} applies to this order</span>}
           </div>
           <div className="w-full bg-green-100 rounded-full h-1.5 mb-5 overflow-hidden">
             <motion.div

@@ -24,8 +24,12 @@ const serif = localFont({
 });
 
 export const metadata: Metadata = {
-  title: "FreshCart | 30 Minutes Grocery Delivery",
-  description: "Get fresh fruits, vegetables, dairy & more delivered in 30 minutes.",
+  title: {
+    default: "LazzatBits | Pure Indian Masala & Spices",
+    template: "%s | LazzatBits", // pages that set their own title get "… | LazzatBits"
+  },
+  description: "Freshly ground, pure Indian masalas and spices from LazzatBits — delivered to your door.",
+  applicationName: "LazzatBits",
 };
 
 export default function RootLayout({
