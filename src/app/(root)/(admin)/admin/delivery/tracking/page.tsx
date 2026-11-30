@@ -46,6 +46,11 @@ const MANUAL_NEXT = ['pickup_scheduled', 'picked_up', 'in_transit', 'out_for_del
 
 export default function TrackingPage() {
   const [view, setView] = useState('active')
+  // ?view=issues when opened from a delivery-problem notification
+  useEffect(() => {
+    const v = new URLSearchParams(window.location.search).get('view')
+    if (v && ['active', 'issues', 'delivered', 'all'].includes(v)) setView(v)
+  }, [])
   const [list, setList] = useState<Ship[] | null>(null)
   const [open, setOpen] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)

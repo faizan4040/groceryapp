@@ -26,6 +26,7 @@ interface IUser {
   },
     socketId: string | null 
     isOnline:Boolean
+    notificationsSeenAt?: Date | null   // admin: last time the bell was opened
 }
 
 const UserSchema = new mongoose.Schema<IUser>({
@@ -81,7 +82,8 @@ const UserSchema = new mongoose.Schema<IUser>({
   isOnline:{
     type:Boolean,
     default:false
-  }
+  },
+  notificationsSeenAt: { type: Date, default: null }
 
 }, {timestamps: true});
 

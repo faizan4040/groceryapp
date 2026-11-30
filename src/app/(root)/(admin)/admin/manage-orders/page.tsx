@@ -208,6 +208,12 @@ export default function ManageOrdersPage() {
   const [tab, setTab] = useState<'all' | OrderStatus>('all')
   const [q, setQ] = useState('')
   const [busyId, setBusyId] = useState<string | null>(null)
+
+  // opened from the header search / a notification (?q=ORDERCODE) → pre-fill the search box
+  useEffect(() => {
+    const fromUrl = new URLSearchParams(window.location.search).get('q')
+    if (fromUrl) setQ(fromUrl) // read once from the URL
+  }, [])
   const [fresh, setFresh] = useState<Set<string>>(new Set())
   const [error, setError] = useState('')
 
